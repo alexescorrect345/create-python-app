@@ -1,87 +1,76 @@
 ---
 name: create-python-app
-description: Create a Python application (web service or CLI program)
+description: Create Python web services or CLI programs. Use only when explicitly requested by the developer.
 ---
 
-## Triggers
+## Template Index
 
-### When to Use This Skill
+Read only the templates needed for the requested task:
 
-Use this SKILL when ANY of the following conditions is met:
+- Entry point and component wiring: `cli.md` or `web.md`.
+- Feature: `details/field.md`, `details/service.md`, `details/dao.md` (database only), `details/handler.md` (Web only).
+- API client: `details/api.md`.
+- Database: `details/db/base.md` plus `details/db/create-sqlite-database.md` or `details/db/create-dolphindb-database.md`.
+- Background tasks: `details/task.md`.
+- Web documentation: use `details/WEB_API.md` to generate `doc/WEB_API.md` from existing `handler.py` routes.
 
-1. **User requests to create a new Python application**
-   - Determine project type: **web service** or **CLI program**
-   - This document covers shared setup; type-specific details see `cli.md` (CLI) or `web.md` (Web)
+## Conventions
 
-2. **User requests to create a new feature**
-   - Shared process in this document; type-specific steps see `cli.md` or `web.md`
-
-3. **User requests to create a new API class**
-   - Shared process in this document; type-specific initialization see `cli.md` or `web.md`
-
-4. **User requests to generate Web API documentation**
-   - **Only applicable for web service projects** (not for CLI programs)
-   - Extract route definitions from existing `handler.py` files
-   - Generate `doc/WEB_API.md` following the format in `details/WEB_API.md`
-
-5. **User explicitly forces the use of this skill**
-
----
-
-## Expected Output
-
-When creating a project or feature, provide:
-
-1. **Project Structure**: Complete directory tree with all necessary files
-2. **Generated Files**: All template files from `details/` directory
-3. **Next Steps**: Clear instructions on how to run and use the project
-
----
-
-## Tool Conventions
-
-- **Dependency Management**: Poetry
-- **Program Start/Stop**: Poetry (poetry run python app/main.py)
-
----
+- For new projects or features, provide the directory tree, applicable files, and usage instructions.
+- If available, consult `check-python-code-style` before writing or changing Python or project TOML. Template functions and methods are pre-approved; new extractions require explicit developer approval.
+- Default to one thread and one event loop. Worker threads and thread-backed offloading require explicit developer approval.
 
 ## Project Creation Process
 
-### Step 1: Confirm Project Type and Database Selection
+### Step 1: Confirm Project Settings
 
-> **⚠️ CLI vs Web Difference**
->
-> **Project Type**:
-> - **CLI**: Command-line program, no HTTP service
-> - **Web**: Web service, provides HTTP API
->
-> **Database Selection** (same for both CLI and Web):
-> - Database is optional (supports None / SQLite / DolphinDB). If None is chosen, skip all database-related steps
-
-Ask user to determine project type and database type:
-
-> "What type of application is this?"
-> - **CLI**: Command-line program, no HTTP service
-> - **Web**: Web service, provides HTTP API
-
-> "Does this project need a database?"
-> - **None**: No database needed
-> - **SQLite**: Lightweight embedded database, suitable for small projects and rapid prototyping
-> - **DolphinDB**: High-performance time-series database, suitable for big data analytics and time-series data processing
-
-If the user chooses **None**, skip Step 9 and database-related configuration.
+Ask the developer for any missing choices: CLI or Web, database (none, SQLite, or DolphinDB), and the application prefix replacing `APP` in `APP_ENV`.
 
 ### Step 2: Create Directory Structure
 
-> **⚠️ CLI vs Web Difference**
-> - **Web** additionally includes: `app/middleware.py`, `doc/WEB_API.md`, `handler.py` (feature level)
-> - **CLI** directory structure is more minimal
->
-> For detailed directory structure, see `cli.md` or `web.md`
+```text
+project/
+├── app/
+│   ├── api/                    # Only if API clients are needed
+│   │   ├── api.py              # HTTP client base classes only
+│   │   ├── common.py
+│   │   ├── {Name}Api.py
+│   │   └── __init__.py
+│   ├── common.py
+│   ├── db/                     # Selected database only
+│   │   ├── common.py
+│   │   ├── DB.py
+│   │   ├── {Name}DB.py
+│   │   └── __init__.py
+│   ├── feature/
+│   │   └── {module}/
+│   │       ├── common.py       # Feature Errc, constants, enums and helpers
+│   │       ├── field.py
+│   │       ├── dao.py          # Database-backed features only
+│   │       ├── service.py
+│   │       ├── handler.py      # Web only
+│   │       ├── task.py         # Optional feature tasks
+│   │       └── __init__.py     # Export feature classes
+│   ├── main.py
+│   ├── middleware.py           # Web only
+│   ├── task.py                 # Background task base class, if needed
+│   └── __init__.py
+├── config/
+│   └── config.toml.tpl         # Only application config tracked in source control
+├── data/
+├── doc/                        # Web only
+│   └── WEB_API.md
+├── log/
+│   └── main.log                # Generated at runtime
+├── test/
+├── pyproject.toml
+├── poetry.lock                 # Generated by Poetry
+└── poetry.toml
+```
 
 ### Step 3: Create poetry.toml and pyproject.toml
 
-Create `poetry.toml` and `pyproject.toml` with the following content. If `poetry.toml` already exists in the project, verify that its contents are consistent with the example below.
+Manage dependencies with Poetry. For existing projects, verify `poetry.toml` and add missing `pyproject.toml` settings.
 
 **poetry.toml:**
 ```toml
@@ -91,7 +80,6 @@ create = true
 ```
 
 **pyproject.toml:**
-If `pyproject.toml` already exists in the project, ensure the following configuration items are present (add any missing ones):
 
 ```toml
 [build-system]
@@ -107,55 +95,47 @@ readme = "README.md"
 requires-python = ">=3.11"
 authors = [{name = "Developer", email = "dev@example.com"}]
 
-dependencies = [
-    "aiohttp>=3.9.0",
-]
+dependencies = []
 
 [tool.poetry]
 package-mode = false
 ```
 
-> **⚠️ CLI vs Web Difference**
-> - The `description` field differs: CLI uses `"A Python CLI program"`, Web uses `"A Python web service"`
+Add only applicable dependencies:
+
+- Web services or CLI programs with HTTP clients: `aiohttp>=3.9.0`
+- SQLite: `aiosqlite`, `aiofiles`
+- DolphinDB: `dolphindb`; add `pandas` for the DataFrame DAO template.
 
 ### Step 4: Create Configuration Files
 
-Create `config/` directory and configuration files. The configuration system supports multiple environments through different config files. By default, two configuration files are provided:
+Track and ship only `config/config.toml.tpl`. Include all settings with public defaults, excluding credentials and environment-specific values. Add `/config/config.*.toml` to `.gitignore`.
 
-- `config/config.dev.toml` — for non-production environments (development, testing)
-- `config/config.prd.toml` — for production environment
+Before first use, create and customize `config/config.{env}.toml` in the runtime directory without overwriting existing files:
 
-Users can also create additional config files (e.g., `config.staging.toml`, `config.local.toml`) as needed.
+```sh
+test -e config/config.dev.toml || cp config/config.toml.tpl config/config.dev.toml
+```
 
-#### Log Configuration (Shared)
+Read `APP_ENV` from the OS without a default. If unset or blank, exit with an error naming it before opening any file. Load only `config/config.{env}.toml`.
+
+Run `poetry run python -m app.main`. Prefix the command with `APP_ENV` only if the developer explicitly requests a specific environment.
+
+Use `[app]` for shared settings, `[app.{feature_name}]` for features, `[app.api.{name}]` for clients, and `[app.db.{name}]` for the selected database. Add `[web]` from `web.md` for Web only.
 
 ```toml
 # Log configuration
 [log]
-main = "DEBUG"  # config.dev.toml, supports DEBUG, INFO, WARNING, ERROR, CRITICAL
-# main = "INFO" # config.prd.toml
+main = "INFO"  # Supports DEBUG, INFO, WARNING, ERROR, CRITICAL
 ```
-
-> **⚠️ CLI vs Web Difference**
->
-> **Web** additionally includes the `[web]` config section (host / port / body_limit / cors).
-> **CLI** has no `[web]` config section.
->
-> **Database Configuration** (same for both CLI and Web):
-> - Only added when the user chose a database in Step 1 (not added when None is chosen)
->
-> For detailed config file content, see `cli.md` or `web.md`
 
 ### Step 5: Create app/common.py
 
-> **⚠️ CLI vs Web Difference**
-> - `Errc` enum error codes are shared between CLI and Web (defined below)
+Merge applicable snippets with imports at the top. In every `common.py`, put module-level constants before functions.
 
-#### Errc Enum
+#### Shared Errc Enum
 
-Error code format: `{project}::{module}::{number}`. Replace `myapp` in all examples with the actual project name.
-
-Number ranges (recommended defaults. If the project defines its own error-code numbering scheme or range assignments, follow the project's conventions):
+Use `{project}::{module}::{number}`, replacing `myapp` with the project name. Obtain explicit developer approval for the numbering scheme before assigning codes. Example ranges:
 
 | Error name | Number range |
 |------------|--------------|
@@ -163,25 +143,18 @@ Number ranges (recommended defaults. If the project defines its own error-code n
 | Other errors | `001`–`099` |
 | `MISSING_*` | `100`–`199` |
 | `INVALID_*` | `200`–`299` |
-| `FAILED_*` | `300`–`399` |
+| `FAILED_TO_*` | `300`–`399` |
 
-Numbering rules:
-
-- Ranges are per module: `common` (`app/common.py`), `api` (`app/api/common.py`), `db` (`app/db/common.py`), and each feature module (`app/feature/{name}/common.py`) number independently within its own prefix
-- Assign numbers sequentially within each category and module. When adding a new error code, take the next free number in its category's range
-- Error code values are opaque strings. Always reference them through `Errc.XXX.value`; never hardcode the literal code in business code
-- When adding or renumbering error codes, update any documentation that lists them (e.g. `doc/WEB_API.md`)
+- Assign the next free number per category in each module (`common`, `api`, `db`, or feature name).
+- Treat codes as opaque strings. Use `Errc.XXX.value` in business code, never literals.
+- Update affected documentation, including `doc/WEB_API.md`, when adding or renumbering codes.
 
 ```python
 from enum import Enum
 
 
 class Errc(Enum):
-    """Common error codes ordered by numeric suffix
-
-    Ranges: 000 for UNKNOWN_ERROR, 001-099 for other errors,
-    100-199 for MISSING, 200-299 for INVALID, and 300-399 for FAILED.
-    """
+    """Common error codes ordered by numeric suffix."""
 
     UNKNOWN_ERROR = 'myapp::common::000'
     RESOURCE_NOT_FOUND = 'myapp::common::001'
@@ -198,6 +171,9 @@ class Errc(Enum):
     MISSING_DAO = 'myapp::common::103'
     MISSING_API = 'myapp::common::104'
     MISSING_FIELD = 'myapp::common::105'
+    MISSING_ORDERBY = 'myapp::common::106'
+    MISSING_PAGE = 'myapp::common::107'
+    MISSING_PAGE_SIZE = 'myapp::common::108'
 
     INVALID_PARAMETER = 'myapp::common::200'
     INVALID_JSON = 'myapp::common::201'
@@ -205,101 +181,75 @@ class Errc(Enum):
     INVALID_FIELD_TYPE = 'myapp::common::203'
     INVALID_PAGE = 'myapp::common::204'
     INVALID_PAGE_SIZE = 'myapp::common::205'
-    INVALID_ORDER_BY = 'myapp::common::206'
+    INVALID_ORDERBY = 'myapp::common::206'
     INVALID_ID = 'myapp::common::207'
+    INVALID_CONFIG = 'myapp::common::208'
 ```
 
 #### Shared Classes
 
 ```python
-from typing import Any
+from dataclasses import (
+    asdict,
+    dataclass,
+    field,
+)
 from datetime import datetime, timezone
-from dataclasses import dataclass, field, asdict
+from typing import Any
 
 
 class Error(Exception):
-    """Business error exception class"""
+    """Business error."""
 
-    def __init__(self, code: str, message: str) -> None:
-        """Initialize error
-
-        Args:
-            code: Error code
-            message: Error message
-        """
+    def __init__(
+        self,
+        code: str,
+        message: str
+    ) -> None:
         self.code = code
         self.message = message
         super().__init__(self.message)
 
     def __str__(self) -> str:
-        """Return error string representation"""
         return f'Error({self.code}, {self.message})'
 
 
 @dataclass
 class SuccessResponse:
-    """Data structure for returning success response to HTTP API callers"""
+    """HTTP success response."""
 
     code: str = ''
     data: Any = field(default_factory=dict)
     timestamp: int = field(default_factory=lambda: int(datetime.now(timezone.utc).timestamp() * 1000))
 
-    def to_dict(self) -> dict[str, Any]:
-        """Convert to dictionary
-
-        Returns:
-            Response dictionary
-        """
-        return asdict(self)
-
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> 'SuccessResponse':
-        """Create instance from dictionary
-
-        Args:
-            data: Dictionary containing response data
-
-        Returns:
-            SuccessResponse instance
-        """
         return cls(**data)
 
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
     def __str__(self) -> str:
-        """Return string representation"""
         ts = datetime.fromtimestamp(self.timestamp / 1000, tz=timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.%f')[:-3]
         return f'SuccessResponse(code={self.code}, data={self.data}, timestamp={ts})'
 
 
 @dataclass
 class ErrorResponse:
-    """Data structure for returning error response to HTTP API callers"""
+    """HTTP error response."""
 
     code: str
     message: str
     timestamp: int = field(default_factory=lambda: int(datetime.now(timezone.utc).timestamp() * 1000))
 
-    def to_dict(self) -> dict[str, Any]:
-        """Convert to dictionary
-
-        Returns:
-            Response dictionary
-        """
-        return asdict(self)
-
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> 'ErrorResponse':
-        """Create instance from dictionary
-
-        Args:
-            data: Dictionary containing response data
-
-        Returns:
-            ErrorResponse instance
-        """
         return cls(**data)
 
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
     def __str__(self) -> str:
-        """Return string representation"""
         ts = datetime.fromtimestamp(self.timestamp / 1000, tz=timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.%f')[:-3]
         return f'ErrorResponse(code={self.code}, message={self.message}, timestamp={ts})'
 ```
@@ -309,7 +259,7 @@ class ErrorResponse:
 ```python
 @dataclass
 class Pagination:
-    """Pagination info for API response"""
+    """Pagination information."""
 
     page: int
     page_size: int
@@ -318,42 +268,29 @@ class Pagination:
     has_next: bool
     has_prev: bool
 
-    def to_dict(self) -> dict[str, Any]:
-        """Convert to dictionary
-
-        Returns:
-            Pagination dictionary
-        """
-        return asdict(self)
-
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> 'Pagination':
-        """Create instance from dictionary
-
-        Args:
-            data: Dictionary containing pagination data
-
-        Returns:
-            Pagination instance
-        """
         return cls(**data)
 
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
     def __str__(self) -> str:
-        """Return string representation"""
-        return f'Pagination(page={self.page}, page_size={self.page_size}, total={self.total}, total_pages={self.total_pages}, has_next={self.has_next}, has_prev={self.has_prev})'
+        return (
+            f'Pagination(page={self.page}, page_size={self.page_size}, '
+            f'total={self.total}, total_pages={self.total_pages}, '
+            f'has_next={self.has_next}, has_prev={self.has_prev})'
+        )
 ```
 
 #### JSON Request Body Helper (Web only)
 
-For Web handlers that expect a JSON object, add the following shared helper to `app/common.py`. Handlers should call this helper instead of parsing and validating the request body independently.
+Handlers expecting a JSON object must use `read_json_object`.
 
 ```python
-import logging
 from typing import Any
 
 from aiohttp import web
-
-logger = logging.getLogger(__name__)
 
 
 async def read_json_object(request: web.Request) -> dict[str, Any]:
@@ -363,945 +300,274 @@ async def read_json_object(request: web.Request) -> dict[str, Any]:
     except Exception as e:
         text = await request.text()
         message = f'failed to parse json body with text={text}'
-        logger.error(message)
         raise Error(Errc.INVALID_JSON.value, message) from e
 
     if not isinstance(payload, dict):
         text = await request.text()
         message = f'failed to parse json body with text={text}'
-        logger.error(message)
         raise Error(Errc.INVALID_JSON.value, message)
 
-return payload
+    return payload
 ```
 
-#### Query Parameter Helpers (Web only)
+#### Query Parameter Helpers
 
-Add these shared helpers to `app/common.py`. Web Handlers pass raw query
-strings to the Service, and Service methods use these helpers to validate
-`orderby`, `page`, and `page_size`.
-
-The helpers default to `allow_none=False`, which logs and raises the matching
-common error for missing or invalid input. For optional parameters, set
-`allow_none=payload.get("key") is None`: omitted or `None` values return `None`,
-while explicitly supplied malformed values still raise. If `allow_none=True` is
-passed unconditionally, invalid input is logged and ignored as `None`.
+Include only helpers the Service needs. For optional query controls, use `allow_none=payload.get("key") is None` so malformed values still raise. Unconditional `True` ignores invalid input too.
 
 ```python
+from typing import Any
+
+
+# Validate comma-separated `field:direction` ordering expressions.
 def validate_orderby(
     raw_orderby: Any,
     allow_none: bool = False,
 ) -> list[tuple[str, str]] | None:
-    """Validate comma-separated `field:direction` ordering expressions."""
-    if raw_orderby is None and allow_none:
-        return None
-
-    if not isinstance(raw_orderby, str):
-        message = f'invalid orderby with raw_orderby={raw_orderby}'
-        logger.error(message)
+    if raw_orderby is None:
         if allow_none:
             return None
-        raise Error(Errc.INVALID_ORDER_BY.value, message)
+        raise Error(Errc.MISSING_ORDERBY.value, 'missing orderby')
+
+    if not isinstance(raw_orderby, str):
+        if allow_none:
+            return None
+        message = f'invalid orderby for not a string with raw_orderby={raw_orderby}'
+        raise Error(Errc.INVALID_ORDERBY.value, message)
 
     orderby: list[tuple[str, str]] = []
     for raw_item in raw_orderby.split(','):
         item = raw_item.strip()
-        if not item:
-            continue
         if ':' not in item:
-            message = f'invalid orderby with item={raw_item}'
-            logger.error(message)
             if allow_none:
                 return None
-            raise Error(Errc.INVALID_ORDER_BY.value, message)
+            message = f'can not separate orderby by ":" with item={raw_item}'
+            raise Error(Errc.INVALID_ORDERBY.value, message)
 
         raw_field, raw_direction = item.split(':', 1)
         field = raw_field.strip()
-        direction = raw_direction.strip().lower()
-        if not field or direction not in ('asc', 'desc'):
-            message = f'invalid orderby with item={raw_item}'
-            logger.error(message)
+        if not field:
             if allow_none:
                 return None
-            raise Error(Errc.INVALID_ORDER_BY.value, message)
+            message = f'missing orderby field with item={raw_item}'
+            raise Error(Errc.INVALID_ORDERBY.value, message)
+        direction = raw_direction.strip().lower()
+        if direction not in ('asc', 'desc'):
+            if allow_none:
+                return None
+            message = f'missing "asc" or "desc" from orderby direction with item={raw_item}'
+            raise Error(Errc.INVALID_ORDERBY.value, message)
         orderby.append((field, direction))
 
-    return orderby or None
+    return orderby
 
 
+# Validate and convert a page query parameter to a positive integer.
 def validate_page(raw_page: Any, allow_none: bool = False) -> int | None:
-    """Validate and convert a page query parameter to a positive integer."""
-    if raw_page is None and allow_none:
-        return None
+    if raw_page is None:
+        if allow_none:
+            return None
+        raise Error(Errc.MISSING_PAGE.value, 'missing page')
+    if isinstance(raw_page, bool) or not isinstance(raw_page, (int, str)):
+        if allow_none:
+            return None
+        message = f'failed to parse page for not an integer or string with raw_page={raw_page}'
+        raise Error(Errc.INVALID_PAGE.value, message)
     try:
         page = int(raw_page)
     except Exception as e:
-        message = f'failed to parse page with raw_page={raw_page}'
-        logger.error(message)
         if allow_none:
             return None
+        message = f'failed to parse page for not an integer with raw_page={raw_page}'
         raise Error(Errc.INVALID_PAGE.value, message) from e
 
     if page < 1:
-        message = f'invalid page with page={page}'
-        logger.error(message)
         if allow_none:
             return None
+        message = f'invalid page for value less than 1 with page={page}'
         raise Error(Errc.INVALID_PAGE.value, message)
     return page
 
 
-def validae_page_size(raw_page_size: Any, allow_none: bool = False) -> int | None:
-    """Validate and convert a page_size query parameter to a positive integer."""
-    if raw_page_size is None and allow_none:
-        return None
+# Validate and convert a page_size query parameter to a positive integer.
+def validate_page_size(raw_page_size: Any, allow_none: bool = False) -> int | None:
+    if raw_page_size is None:
+        if allow_none:
+            return None
+        raise Error(Errc.MISSING_PAGE_SIZE.value, 'missing page_size')
+    if isinstance(raw_page_size, bool) or not isinstance(raw_page_size, (int, str)):
+        if allow_none:
+            return None
+        message = f'failed to parse page_size for not an integer or string with raw_page_size={raw_page_size}'
+        raise Error(Errc.INVALID_PAGE_SIZE.value, message)
     try:
         page_size = int(raw_page_size)
     except Exception as e:
-        message = f'failed to parse page_size with raw_page_size={raw_page_size}'
-        logger.error(message)
         if allow_none:
             return None
+        message = f'failed to parse page_size for not an integer with raw_page_size={raw_page_size}'
         raise Error(Errc.INVALID_PAGE_SIZE.value, message) from e
 
     if page_size < 1:
-        message = f'invalid page_size with page_size={page_size}'
-        logger.error(message)
         if allow_none:
             return None
+        message = f'invalid page_size for value less than 1 with page_size={page_size}'
         raise Error(Errc.INVALID_PAGE_SIZE.value, message)
     return page_size
 ```
 
-### Step 6: Create app/api/__init__.py
-
-Create `app/api/__init__.py` with the following content:
+### Constructor and Initialization Examples
 
 ```python
-# Add API client class exports here, e.g.:
-# from app.api.{Name}Api import {Name}Api
-
-__all__ = []
-```
-
-### Step 7: Create app/api/common.py
-
-Create `app/api/common.py` with the following content:
-
-```python
-from enum import Enum
-from typing import Any
-
-
-class Errc(Enum):
-    """API error code enum"""
-
-    UNKNOWN_ERROR = 'myapp::api::000'
-
-    MISSING_SESSION = 'myapp::api::100'
-
-    FAILED_TO_REQUEST = 'myapp::api::300'
-
-
-def sanitize_headers(headers: dict[str, str] | None) -> dict[str, str] | None:
-    """Remove sensitive fields from headers for logging"""
-    if headers is None:
-        return None
-    return {k: v for k, v in headers.items() if k.lower() not in ('cookie', 'authorization')}
-```
-
-### Step 8: Create app/api/api.py
-
-Create `app/api/api.py` with the following content:
-
-```python
-import json
-import time
 import logging
 from typing import Any
 
-import aiohttp
+from app.common import Errc, Error
 
-from app.common import (
-    Errc as CommonErrc,
-    Error,
-    ErrorResponse,
-    SuccessResponse,
-)
-from app.api.common import (
-    Errc as ApiErrc,
-    sanitize_headers,
-)
 
-
-class InternalApi:
-    """Internal API base class
-
-    Calls HTTP APIs created by this project's skills
-    Response format is SuccessResponse / ErrorResponse
-    """
-
-    _logger: logging.Logger = logging.getLogger(__name__)
-
-    def __init__(self, api_config: dict[str, Any]) -> None:
-        """Initialize API client
-
-        Args:
-            api_config: API configuration dict, e.g. config["service"]["api"]["myinternalapi"]
-                        Must contain 'base_url' and 'timeout_s'
-        """
-        self._api_config: dict[str, Any] = api_config
-        self._session: aiohttp.ClientSession | None = None
-
-    def init(self) -> None:
-        """Initialize the session, should be called after event loop is created"""
-        if self._session is not None and not self._session.closed:
-            message = f'session already initialized with base_url={self._api_config["base_url"]}'
-            self._logger.warning(message)
-            return
-        timeout = aiohttp.ClientTimeout(total=self._api_config["timeout_s"])
-        self._session = aiohttp.ClientSession(timeout=timeout)
-
-    async def close(self) -> None:
-        """Close session"""
-        session = self._session
-        self._session = None
-        if session is None or session.closed:
-            return
-        try:
-            await session.close()
-        except Exception:
-            message = f'failed to close session with base_url={self._api_config["base_url"]}'
-            self._logger.exception(message)
-
-    async def _request(
-        self,
-        method: str,
-        url: str,
-        params: dict[str, Any] | None = None,
-        payload: dict[str, Any] | None = None,
-        headers: dict[str, str] | None = None,
-    ) -> SuccessResponse:
-        """Send a request with envelope check (SuccessResponse / ErrorResponse format)
-
-        Args:
-            method: HTTP method, e.g. 'GET', 'POST', 'PUT'
-            url: Request path, e.g. '/users/1'
-            params: Query parameters (appended to URL)
-            payload: Request body
-            headers: Request headers
-
-        Returns:
-            SuccessResponse object
-
-        Raises:
-            Error: API request failed
-        """
-        verb = method.lower()
-
-        if not self._session:
-            message = f'failed to find session with base_url={self._api_config["base_url"]}'
-            self._logger.error(message)
-            raise Error(ApiErrc.MISSING_SESSION.value, message)
-
-        base_url = self._api_config["base_url"].rstrip('/')
-        full_url = f'{base_url}{url}'
-        start_time = time.perf_counter()
-        sanitized_headers = sanitize_headers(headers)
-
-        try:
-            async with self._session.request(
-                method=method,
-                url=full_url,
-                params=params,
-                json=payload,
-                headers=headers,
-            ) as response:
-                elapsed = time.perf_counter() - start_time
-                if not (200 <= response.status < 300):
-                    error_text = await response.text()
-                    message = f'[{elapsed:.3f}s]failed to {verb} with url={full_url}, params={params}, payload={payload}, headers={sanitized_headers}, status={response.status}, error={error_text}'
-                    self._logger.error(message)
-                    raise Error(ApiErrc.FAILED_TO_REQUEST.value, message)
-
-                raw_body = await response.read()
-                if raw_body:
-                    result = json.loads(raw_body)
-                    if result["code"] != '':
-                        error_response = ErrorResponse.from_dict(result)
-                        message = f'[{elapsed:.3f}s]failed to {verb} with API error: response={error_response}, url={full_url}, params={params}, payload={payload}, headers={sanitized_headers}'
-                        self._logger.error(message)
-                        raise Error(error_response.code, message)
-                    success_response = SuccessResponse.from_dict(result)
-                elif response.status == 204:
-                    success_response = SuccessResponse()
-                else:
-                    message = f'[{elapsed:.3f}s]failed to {verb} for response body is empty with url={full_url}, params={params}, payload={payload}, headers={sanitized_headers}, status={response.status}'
-                    self._logger.error(message)
-                    raise Error(ApiErrc.FAILED_TO_REQUEST.value, message)
-                self._logger.debug(f'[{elapsed:.3f}s]succeeded to {verb} with url={full_url}, params={params}, payload={payload}, headers={sanitized_headers}, timestamp={success_response.timestamp}')
-                return success_response
-
-        except Error:
-            raise
-
-        except TimeoutError as e:
-            elapsed = time.perf_counter() - start_time
-            message = f'[{elapsed:.3f}s]timeout to {verb} with url={full_url}, params={params}, payload={payload}, headers={sanitized_headers}'
-            self._logger.error(message)
-            raise Error(CommonErrc.TIMEOUT.value, message) from e
-
-        except Exception as e:
-            elapsed = time.perf_counter() - start_time
-            message = f'[{elapsed:.3f}s]failed to {verb} with url={full_url}, params={params}, payload={payload}, headers={sanitized_headers}'
-            self._logger.error(message)
-            raise Error(ApiErrc.FAILED_TO_REQUEST.value, message) from e
-
-    async def _get(
-        self,
-        url: str,
-        params: dict[str, Any] | None = None,
-        headers: dict[str, str] | None = None,
-    ) -> SuccessResponse:
-        """Send GET request
-
-        Args:
-            url: Request path, e.g. '/users/1'
-            params: Query parameters
-            headers: Request headers
-
-        Returns:
-            SuccessResponse object
-
-        Raises:
-            Error: API request failed
-        """
-        return await self._request('GET', url, params=params, headers=headers)
-
-    async def _post(
-        self,
-        url: str,
-        payload: dict[str, Any] | None = None,
-        headers: dict[str, str] | None = None,
-    ) -> SuccessResponse:
-        """Send POST request
-
-        Args:
-            url: Request path, e.g. '/users'
-            payload: Request body
-            headers: Request headers
-
-        Returns:
-            SuccessResponse object
-
-        Raises:
-            Error: API request failed
-        """
-        return await self._request('POST', url, payload=payload, headers=headers)
-
-    async def _put(
-        self,
-        url: str,
-        payload: dict[str, Any] | None = None,
-        headers: dict[str, str] | None = None,
-    ) -> SuccessResponse:
-        """Send PUT request
-
-        Args:
-            url: Request path, e.g. '/users/1'
-            payload: Request body
-            headers: Request headers
-
-        Returns:
-            SuccessResponse object
-
-        Raises:
-            Error: API request failed
-        """
-        return await self._request('PUT', url, payload=payload, headers=headers)
-
-    async def _delete(
-        self,
-        url: str,
-        params: dict[str, Any] | None = None,
-        headers: dict[str, str] | None = None,
-    ) -> None:
-        """Send DELETE request (compatible with 204 No Content)
-
-        Args:
-            url: Request path, e.g. '/users/1'
-            params: Query parameters (appended to URL)
-            headers: Request headers
-
-        Raises:
-            Error: API request failed
-        """
-        await self._request('DELETE', url, params=params, headers=headers)
-
-
-class ExternalApi:
-    """External API base class
-
-    Calls third-party APIs
-    Returns raw JSON, caller parses response structure on their own
-    """
-
-    _logger: logging.Logger = logging.getLogger(__name__)
-
-    def __init__(self, api_config: dict[str, Any]) -> None:
-        """Initialize API client
-
-        Args:
-            api_config: API configuration dict, e.g. config["service"]["api"]["myexternalapi"]
-                        Must contain 'timeout_s'. Subclasses may add their own fields
-                        (e.g. 'base_url', 'headers') as needed
-        """
-        self._api_config: dict[str, Any] = api_config
-        self._session: aiohttp.ClientSession | None = None
-
-    def init(self) -> None:
-        """Initialize the session, should be called after event loop is created"""
-        if self._session is not None and not self._session.closed:
-            message = f'session already initialized with class={self.__class__.__name__}'
-            self._logger.warning(message)
-            return
-        timeout = aiohttp.ClientTimeout(total=self._api_config["timeout_s"])
-        self._session = aiohttp.ClientSession(timeout=timeout)
-
-    async def close(self) -> None:
-        """Close session"""
-        session = self._session
-        self._session = None
-        if session is None or session.closed:
-            return
-        try:
-            await session.close()
-        except Exception:
-            message = f'failed to close session with class={self.__class__.__name__}'
-            self._logger.exception(message)
-
-    async def _request(
-        self,
-        method: str,
-        full_url: str,
-        params: dict[str, Any] | None = None,
-        payload: dict[str, Any] | None = None,
-        headers: dict[str, str] | None = None,
-    ) -> Any:
-        """Send a request and return raw JSON response
-
-        Args:
-            method: HTTP method, e.g. 'GET', 'POST', 'PUT'
-            full_url: Full request URL, e.g. 'https://example.com/data'
-            params: Query parameters (appended to URL)
-            payload: Request body
-            headers: Request headers
-
-        Returns:
-            Raw JSON response
-
-        Raises:
-            Error: API request failed
-        """
-        verb = method.lower()
-
-        if not self._session:
-            message = f'failed to find session with full_url={full_url}'
-            self._logger.error(message)
-            raise Error(ApiErrc.MISSING_SESSION.value, message)
-
-        start_time = time.perf_counter()
-        sanitized_headers = sanitize_headers(headers)
-
-        try:
-            async with self._session.request(
-                method=method,
-                url=full_url,
-                params=params,
-                json=payload,
-                headers=headers,
-            ) as response:
-                elapsed = time.perf_counter() - start_time
-                if not (200 <= response.status < 300):
-                    error_text = await response.text()
-                    message = f'[{elapsed:.3f}s]failed to {verb} with url={full_url}, params={params}, payload={payload}, headers={sanitized_headers}, status={response.status}, error={error_text}'
-                    self._logger.error(message)
-                    raise Error(ApiErrc.FAILED_TO_REQUEST.value, message)
-
-                raw_body = await response.read()
-                self._logger.debug(f'[{elapsed:.3f}s]succeeded to {verb} with url={full_url}, params={params}, payload={payload}, headers={sanitized_headers}')
-                if not raw_body:
-                    return None
-                return json.loads(raw_body)
-
-        except Error:
-            raise
-
-        except TimeoutError as e:
-            elapsed = time.perf_counter() - start_time
-            message = f'[{elapsed:.3f}s]timeout to {verb} with url={full_url}, params={params}, payload={payload}, headers={sanitized_headers}'
-            self._logger.error(message)
-            raise Error(CommonErrc.TIMEOUT.value, message) from e
-
-        except Exception as e:
-            elapsed = time.perf_counter() - start_time
-            message = f'[{elapsed:.3f}s]failed to {verb} with url={full_url}, params={params}, payload={payload}, headers={sanitized_headers}'
-            self._logger.error(message)
-            raise Error(ApiErrc.FAILED_TO_REQUEST.value, message) from e
-
-    async def _get(
-        self,
-        full_url: str,
-        params: dict[str, Any] | None = None,
-        headers: dict[str, str] | None = None,
-    ) -> Any:
-        """Send GET request
-
-        Args:
-            full_url: Full request URL, e.g. 'https://example.com/data'
-            params: Query parameters
-            headers: Request headers
-
-        Returns:
-            Raw JSON response
-
-        Raises:
-            Error: API request failed
-        """
-        return await self._request('GET', full_url, params=params, headers=headers)
-
-    async def _post(
-        self,
-        full_url: str,
-        payload: dict[str, Any] | None = None,
-        headers: dict[str, str] | None = None,
-    ) -> Any:
-        """Send POST request
-
-        Args:
-            full_url: Full request URL, e.g. 'https://example.com/data'
-            payload: Request body
-            headers: Request headers
-
-        Returns:
-            Raw JSON response
-
-        Raises:
-            Error: API request failed
-        """
-        return await self._request('POST', full_url, payload=payload, headers=headers)
-
-    async def _put(
-        self,
-        full_url: str,
-        payload: dict[str, Any] | None = None,
-        headers: dict[str, str] | None = None,
-    ) -> Any:
-        """Send PUT request
-
-        Args:
-            full_url: Full request URL, e.g. 'https://example.com/data/1'
-            payload: Request body
-            headers: Request headers
-
-        Returns:
-            Raw JSON response
-
-        Raises:
-            Error: API request failed
-        """
-        return await self._request('PUT', full_url, payload=payload, headers=headers)
-
-    async def _delete(
-        self,
-        full_url: str,
-        params: dict[str, Any] | None = None,
-        headers: dict[str, str] | None = None,
-    ) -> None:
-        """Send DELETE request (compatible with 204 No Content)
-
-        Args:
-            full_url: Full request URL, e.g. 'https://example.com/data/1'
-            params: Query parameters (appended to URL)
-            headers: Request headers
-
-        Raises:
-            Error: API request failed
-        """
-        await self._request('DELETE', full_url, params=params, headers=headers)
-```
-
-### Step 9: Create Database Layer
-
-This step is optional for both CLI and Web. Only execute when the user chose a database in Step 1. Skip if None was chosen.
-
-Create the database layer files in `app/db/`:
-
-#### 9.1 Create `app/db/__init__.py`
-
-```python
-from app.db.DB import DB
-
-__all__ = ['DB']
-```
-
-#### 9.2 Create `app/db/DB.py`
-
-```python
-from abc import ABC, abstractmethod
-from typing import Any
-
-
-class DB(ABC):
-    """Database abstract base class"""
-
-    def __init__(self, config: dict[str, Any]) -> None:
-        """Initialize database
-
-        Args:
-            config: Configuration dictionary
-        """
-        self._config = config
-        self._connection = None
-
-    def is_connected(self) -> bool:
-        """Whether database is connected"""
-        return self._connection is not None
-
-    @abstractmethod
-    async def connect(self) -> None:
-        """Connect to database"""
-        pass
-
-    @abstractmethod
-    async def close(self) -> None:
-        """Close database connection"""
-        pass
-
-    @abstractmethod
-    async def exec(
-        self,
-        script: str,
-        params: tuple[Any, ...] | None = None
-    ) -> Any:
-        """Execute script
-
-        Args:
-            script: Script to execute
-            params: Parameter tuple (semantics are backend-specific)
-
-        Returns:
-            Execution result, or None if no return value
-        """
-        pass
-
-    @abstractmethod
-    async def batch_exec(
-        self,
-        scripts: list[str],
-        params_list: list[tuple[Any, ...] | None] | None = None
-    ) -> list[Any]:
-        """Batch execute scripts
-
-        Args:
-            scripts: Script list to execute
-            params_list: Parameter tuple list, default None (treated as empty list)
-
-        Returns:
-            Execution result list, one entry per script (in order)
-        """
-        pass
-```
-
-#### 9.3 Create `app/db/common.py`
-
-```python
-from enum import Enum
-
-
-class Errc(Enum):
-    """Database error code enum"""
-
-    UNKNOWN_ERROR = 'myapp::db::000'
-
-    NOT_CONNECTED = 'myapp::db::001'
-
-    MISSING_DB_PATH = 'myapp::db::100'
-    MISSING_SCRIPT = 'myapp::db::101'
-    MISSING_HOST = 'myapp::db::102'
-    MISSING_PORT = 'myapp::db::103'
-    MISSING_USERID = 'myapp::db::104'
-    MISSING_PASSWORD = 'myapp::db::105'
-    MISSING_DB = 'myapp::db::106'
-
-    INVALID_VALUE_TYPE = 'myapp::db::200'
-    INVALID_ORDERBY = 'myapp::db::201'
-
-    FAILED_TO_CONNECT = 'myapp::db::300'
-    FAILED_TO_DISCONNECT = 'myapp::db::301'
-    FAILED_TO_MK_DB_DIR = 'myapp::db::302'
-    FAILED_TO_EXEC = 'myapp::db::303'
-    FAILED_TO_FIND_INSERTED_ID = 'myapp::db::304'
-```
-
-#### 9.4 Create `app/db/{Name}DB.py` (Optional)
-
-Only execute this step if the user selected a database in Step 1 (user chose SQLite/DolphinDB).
-
-Based on the database type selected by the user, create the corresponding database implementation class following the steps in the matching doc:
-- **SQLite**: `details/db/create-sqlite-database.md` → `SqliteDB.py`
-- **DolphinDB**: `details/db/create-dolphindb-database.md` → `DolphinDB.py`
-
-### Step 10: Create Background Task Base Class
-
-This step is optional for both CLI and Web. Only execute when the user needs background/scheduled tasks (independent of the database choice).
-
-Create `app/task.py` with the following content:
-
-```python
-import logging
-from abc import ABC, abstractmethod
-from enum import Enum
-from typing import Any
-
-from app.common import Error
-
-
-class Task(ABC):
-    """Background task base class"""
-
-    class State(Enum):
-        """Task lifecycle state"""
-        INIT    = 'INIT'
-        RUNNING = 'RUNNING'
-        CLOSING = 'CLOSING'
-        CLOSED  = 'CLOSED'
-
+class Worker:
     _logger = logging.getLogger(__name__)
 
-    def __init__(self, config: dict[str, Any]) -> None:
-        """Initialize
+    def __init__(self) -> None:
+        """Set member defaults only."""
+        self._config: dict[str, Any] = {}
 
-        Args:
-            config: Configuration dictionary
-        """
+    def init(self, config: dict[str, Any]) -> None:
+        """Validate and store the configuration."""
+        self._logger.info('ready to initialize worker')
+        if self._config:
+            message = 'worker is already initialized'
+            self._logger.error(message)
+            raise Error(Errc.INVALID_CONFIG.value, message)
+        if not isinstance(config, dict):
+            message = 'invalid worker config for not a dict'
+            self._logger.error(message)
+            raise Error(Errc.INVALID_CONFIG.value, message)
+        self._validate_name(config.get("name"))
         self._config = config
-        self._state = Task.State.INIT
+        self._logger.info('succeeded to initialize worker')
 
-    @abstractmethod
-    async def init(self) -> None:
-        """Initialize"""
-        pass
+    def _validate_name(
+        self,
+        raw_name: Any,
+        allow_none: bool = False,
+    ) -> str | None:
+        """Return the original nonblank name or None for ignored input."""
+        if raw_name is None:
+            if allow_none:
+                return None
+            message = 'missing name'
+            self._logger.error(message)
+            raise Error(Errc.MISSING_CONFIG.value, message)
+        if not isinstance(raw_name, str):
+            message = f'invalid name for not a string with raw_name={raw_name}'
+            self._logger.error(message)
+            if allow_none:
+                return None
+            raise Error(Errc.INVALID_CONFIG.value, message)
+        if not raw_name.strip():
+            message = f'invalid name for blank with raw_name={raw_name}'
+            self._logger.error(message)
+            if allow_none:
+                return None
+            raise Error(Errc.INVALID_CONFIG.value, message)
+        return raw_name
 
-    @abstractmethod
-    async def _run_once(self) -> None:
-        """Execute task once"""
-        pass
 
-    async def run_in_loop(self) -> None:
-        """Run task in loop"""
-        self._state = Task.State.RUNNING
-        while self._state == Task.State.RUNNING:
-            try:
-                await self._run_once()
-            except Error as e:
-                self._logger.exception(f'failed to run task loop with task={self.__class__.__name__}, code={e.code}, message={e.message}')
-                self._state = Task.State.CLOSING
-            except Exception as e:
-                self._logger.exception(f'failed to run task loop with task={self.__class__.__name__}')
-                self._state = Task.State.CLOSING
-        try:
-            await self._finalize()
-        except Error as e:
-            self._logger.exception(f'failed to finalize task with task={self.__class__.__name__}, code={e.code}, message={e.message}')
-        except Exception as e:
-            self._logger.exception(f'failed to finalize task with task={self.__class__.__name__}')
-        self._state = Task.State.CLOSED
-
-    def close(self) -> None:
-        """Close task"""
-        self._state = Task.State.CLOSING
-        self._logger.info(f'task closed with task={self.__class__.__name__}')
-
-    async def _finalize(self) -> None:
-        """Cleanup the scene after the loop stops, override in subclasses"""
-        pass
-
-    def get_state(self) -> State:
-        """Get the current task state"""
-        return self._state
+worker = Worker()
+worker.init({"name": 'importer'})
 ```
 
-### Step 11: Create app/main.py
+Construct components, inject required dependencies, then call `init(...)` once. Await async initialization before use. On startup failure or shutdown, release acquired resources in reverse order.
 
-> **⚠️ CLI vs Web Difference — Completely Different**
-> - **CLI**: Uses `asyncio.run(main())` to start a pure async program
-> - **Web**: Uses `web.run_app(app)` to start an aiohttp web service
->
-> For detailed code, see `cli.md` or `web.md`
+### Steps 6–11: Components and Entry Point
 
----
+Use the indexed templates in order:
+
+- **6–8**: For API clients, create `app/api/__init__.py` and `app/api/common.py`. Add `app/api/api.py` only for HTTP base classes.
+- **9**: Add the selected database's configuration, shared layer, and implementation. Skip all three without a database.
+- **10**: Add `app/task.py` for background or scheduled tasks, with or without a database.
+- **11**: Create `app/main.py` using `asyncio.run(main())` for CLI or `web.run_app(app)` for Web.
 
 ## Feature Creation Process
 
-### Step 1: Create Directory Structure
+### Feature common.py
 
-> **⚠️ CLI vs Web Difference**
->
-> **CLI** — `app/feature/{name}/` contains:
-> - `__init__.py`
-> - `common.py` - Error codes (Errc)
-> - `field.py` - Data transfer object
-> - `dao.py` - Data access object (optional, only when database is needed)
-> - `service.py` - Business logic layer
-> - `task.py` - Background task (optional)
->
-> **Web** — `app/feature/{name}/` contains:
-> - `__init__.py`
-> - `common.py` - Error codes (Errc)
-> - `field.py` - Data transfer object
-> - `dao.py` - Data access object (optional, only when database is needed)
-> - `service.py` - Business logic layer
-> - `handler.py` - HTTP handler
-> - `task.py` - Background task (optional)
+Follow the project tree. Define `Errc` and `FieldType` in `app/feature/{name}/common.py`. Apply the approved numbering scheme from project Step 5 to `Errc`.
 
-### Step 2: Generate Template Files
+```python
+from enum import Enum
 
-Generate all template files from `details/` directory.
 
-For `service.py`, follow the class layout and complete template in
-`details/service.md`, including reusable `_validate_*` helpers, conflict
-handling, and updates that persist only changed fields. Integer field validators
-must accept integer strings and convert them with `int()`. Catch conversion
-failures with `except Exception as e`; log invalid values before returning
-`None` for optional filters or raising a business error. Adapt the example to
-the feature's fields and business rules.
+class Errc(Enum):
+    """User error code enum"""
 
-For Web `handler.py`, follow the parameter parsing contract in
-`details/handler.md`: pass raw business fields to the Service through `payload`,
-and parse HTTP-level path, field type, ordering, and pagination parameters in
-the Handler or shared helpers. Generate the Handler and Service together so
-their parameter types and validation behavior agree.
+    UNKNOWN_ERROR = 'myapp::user::000'
 
-> **CLI**:
-> - `details/field.md` → `app/feature/{name}/field.py`
-> - `details/dao.md` → `app/feature/{name}/dao.py` (optional, only when database is needed)
-> - `details/service.md` → `app/feature/{name}/service.py`
-> - `details/task.md` → `app/feature/{name}/task.py` (optional)
->
-> **Web**:
-> - `details/field.md` → `app/feature/{name}/field.py`
-> - `details/dao.md` → `app/feature/{name}/dao.py` (optional, only when database is needed)
-> - `details/service.md` → `app/feature/{name}/service.py`
-> - `details/handler.md` → `app/feature/{name}/handler.py`
-> - `details/task.md` → `app/feature/{name}/task.py` (optional)
+    NOT_FOUND = 'myapp::user::001'
+    USERNAME_ALREADY_EXISTS = 'myapp::user::002'
 
-### Step 3: Configure Package Exports (__init__.py)
+    MISSING_ROLE_ID = 'myapp::user::100'
+    MISSING_USERNAME = 'myapp::user::101'
+    MISSING_PASSWORD = 'myapp::user::102'
 
-Create `app/feature/{name}/__init__.py` to export all classes from this feature module. This allows callers outside the feature module to import with the shorter path `from app.feature.{name} import {Class}` instead of `from app.feature.{name}.{module} import {Class}`.
+    INVALID_ROLE_ID = 'myapp::user::200'
+    INVALID_USERNAME = 'myapp::user::201'
+    INVALID_PASSWORD = 'myapp::user::202'
 
-**Import Scope (CLI and Web):**
 
-- **Outside the feature module**: Import exported classes through `app.feature.{name}` using the shorter path.
-- **Inside the same feature module**: Import directly from the concrete submodule, such as `from app.feature.user.field import UserField` inside `app/feature/user/dao.py`. Do not use the feature package's own short-path exports for internal dependencies, as the package may still be initializing and this can introduce circular imports.
+class FieldType(Enum):
+    SIMPLE = 'simple'
+    FULL = 'full'
+```
 
-The short-path usage examples below apply only to imports from outside the feature module. Direct submodule imports inside the same feature module are correct and must not be reported as violations.
+### Feature Components
 
-> **⚠️ CLI vs Web Difference**
->
-> **CLI**:
-> ```python
-> # app/feature/{name}/__init__.py
-> from app.feature.{name}.field import {Name}Field
-> from app.feature.{name}.service import {Name}Service
-> # Optional (only when database is needed): from app.feature.{name}.dao import {Name}Dao
-> # Optional: from app.feature.{name}.task import {Name}Task
->
-> __all__ = [
->     "{Name}Field",
->     "{Name}Service",
->     # Optional: "{Name}Dao",
->     # Optional: "{Name}Task",
-> ]
-> ```
->
-> **Web**:
-> ```python
-> # app/feature/{name}/__init__.py
-> from app.feature.{name}.field import {Name}Field
-> from app.feature.{name}.service import {Name}Service
-> from app.feature.{name}.handler import {Name}Handler
-> # Optional (only when database is needed): from app.feature.{name}.dao import {Name}Dao
-> # Optional: from app.feature.{name}.task import {Name}Task
->
-> __all__ = [
->     "{Name}Field",
->     "{Name}Service",
->     "{Name}Handler",
->     # Optional: "{Name}Dao",
->     # Optional: "{Name}Task",
-> ]
-> ```
+Adapt the indexed feature templates to the business rules. Use Service `_validate_*` helpers, check conflicts, and persist only changed fields. Add a feature task only if needed.
 
-**Usage Example (Outside the Feature Module):**
+For Web, generate Handler and Service together. The Handler parses path IDs and passes raw business fields and query values to the Service for validation. Use `payload` for JSON objects and list queries.
 
-> **CLI**:
-> ```python
-> # ✅ Correct: Use shorter import path
-> from app.feature.user import UserField, UserService
->
-> # ❌ Incorrect: Do not use full module path
-> from app.feature.user.field import UserField
-> from app.feature.user.service import UserService
-> ```
->
-> **Web**:
-> ```python
-> # ✅ Correct: Use shorter import path
-> from app.feature.user import UserField, UserDao, UserService, UserHandler
->
-> # ❌ Incorrect: Do not use full module path
-> from app.feature.user.field import UserField
-> from app.feature.user.dao import UserDao
-> from app.feature.user.service import UserService
-> from app.feature.user.handler import UserHandler
-> ```
+### Feature Exports
 
-### Step 4: Initialize Feature in app/main.py
+Export only generated classes in `app/feature/{name}/__init__.py`. Inside the feature, import concrete submodules to avoid circular imports.
 
-> **⚠️ CLI vs Web Difference**
->
-> **CLI** — Initialization order: **DAO** → **Service**. Only create DAO when a database is configured.
->
-> **Web** — Initialization order: **DAO** (optional, only when database is needed) → **Service** → **Handler** → **Register Routes**.
-> Also needs to initialize data tables in `on_startup` and store instances in the `app` dictionary.
->
-> For detailed code, see `cli.md` or `web.md`
+```python
+from app.feature.{name}.dao import {Name}Dao  # Database only
+from app.feature.{name}.field import {Name}Field
+from app.feature.{name}.handler import {Name}Handler  # Web only
+from app.feature.{name}.service import {Name}Service
+from app.feature.{name}.task import {Name}Task  # Optional
 
----
+__all__ = [
+    '{Name}Dao',
+    '{Name}Field',
+    '{Name}Handler',
+    '{Name}Service',
+    '{Name}Task',
+]
+```
+
+Outside the feature:
+
+```python
+# Correct
+from app.feature.user import UserService
+
+# Incorrect
+from app.feature.user.service import UserService
+```
+
+### Feature Initialization in app/main.py
+
+Initialize the DAO (database only), then the Service. For Web, follow with the Handler and route registration. Store Web lifecycle dependencies in `app` and initialize required tables in `on_startup`.
 
 ## API Class Creation Process
 
-### Step 1: Create Directory Structure
+Add missing files from project Steps 6–8, preserving existing clients and exports. Create `app/api/{Name}Api.py` from `details/api.md`. For HTTP clients, subclass:
 
-Create `app/api/` directory with:
-- `__init__.py` - Package initialization
-- `{Name}Api.py` - API client class for accessing external interfaces
+- `InternalApi` for `SuccessResponse` / `ErrorResponse` APIs.
+- `ExternalApi` for third-party APIs returning raw JSON.
 
-### Step 2: Generate Template Files
-
-Generate `{Name}Api.py` from `details/api.md` template. Select the appropriate template based on API type:
-
-- **InternalApi**: Calls HTTP APIs created by this project's skills, response format is `SuccessResponse` / `ErrorResponse`
-- **ExternalApi**: Calls third-party APIs, returns raw JSON for the caller to parse
-
-### Step 3: Implement API Client Class
-
-Create `{Name}Api.py` following the templates defined in `details/api.md`.
-
-### Step 4: Configure Package Exports (__init__.py)
-
-Update `app/api/__init__.py` to export the newly created API client class. This allows importing with the shorter path `from app.api import {Name}Api` instead of `from app.api.{Name}Api import {Name}Api`.
+### API Exports
 
 ```python
 # app/api/__init__.py
@@ -1310,34 +576,27 @@ from app.api.{Name}Api import {Name}Api
 __all__ = ['{Name}Api']
 ```
 
-**Usage Example:**
+Outside `app/api/`:
 
 ```python
-# ✅ Correct: Use shorter import path
+# Correct: Use shorter import path
 from app.api import {Name}Api
 
-# ❌ Incorrect: Do not use full module path
+# Incorrect: Do not use full module path
 from app.api.{Name}Api import {Name}Api
 ```
 
-### Step 5: Add Configuration
+### HTTP Client Configuration
 
-Add API configuration to `config/config.dev.toml` and `config/config.prd.toml`:
+In `config/config.toml.tpl`, use the `snake_case` class name for `{name}` (`RegionApi` → `region_api`):
 
 ```toml
-[service.api.{name}]
+[app.api.{name}]
 base_url = "http://localhost:8000"
 timeout_s = 5
 ```
 
-Where `{name}` comes from the `{Name}Api.py` filename.
+### API Initialization in app/main.py
 
-### Step 6: Initialize API Class in app/main.py
-
-> **⚠️ CLI vs Web Difference**
->
-> **CLI** — Simple initialization: create API instance in `main()` function and inject into Service.
->
-> **Web** — Requires closing API session in `on_cleanup` lifecycle hook, and storing instance in the `app` dictionary.
->
-> For detailed code, see `cli.md` or `web.md`
+- CLI: Initialize in `main()`, inject into the Service, and close owned sessions in `finally`.
+- Web: Store the client in `app` and close its session in `on_cleanup`.
