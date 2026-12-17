@@ -1,12 +1,8 @@
-## CLI Program Specifics
+## CLI Program
 
-This document contains CLI-specific code and configuration that differs from the shared content in `SKILL.md`.
+### app/main.py
 
----
-
-### Step 11: app/main.py (CLI)
-
-Create `app/main.py` with the following content:
+Uncomment SQLite lines only if selected. Adapt the class and config for other databases.
 
 ```python
 import asyncio
@@ -16,7 +12,6 @@ import tomllib
 
 from app.common import Error
 
-# Optional: Only import if the user chose a database in Step 1
 # from app.db.SqliteDB import SqliteDB
 
 
@@ -48,7 +43,6 @@ async def main() -> None:
     # sqlite_db = SqliteDB()
     try:
 
-        # Optional: Database initialization (only if user chose a database in Step 1)
         # sqlite_db.init(config=config["app"]["db"]["sqlitedb"])
         # await sqlite_db.connect()
 
@@ -71,38 +65,21 @@ if __name__ == '__main__':
 
 Add a `finally` block only if `main()` owns resources that need cleanup, such as a database connection or an API session.
 
----
+## Feature initialization
 
-## Feature Creation Process (CLI)
+Use `SKILL.md` for feature `common.py`. In `app/main.py`, initialize the DAO (database-backed features only) before the service.
 
-### Step 4: Define Error Codes (common.py) (CLI)
+## API clients in app/main.py
 
-Define `Errc` in `app/feature/{name}/common.py` using the approved numbering scheme from `SKILL.md` Step 5.
-
-### Step 5: Initialize Feature in app/main.py (CLI)
-
-Initialize feature modules in `app/main.py` following the dependency pattern: **DAO** → **Service**. Only create DAO if a database is configured.
-
----
-
-## API Class Creation Process (CLI)
-
-### Step 6: Initialize API Class in app/main.py (CLI)
-
-Initialize the API class in `app/main.py`, modify at the following locations:
-
-#### 1. Import Section (top of file)
+### Imports
 
 ```python
-# Optional: Only import if the user chose a database in Step 1
-# from app.db.SqliteDB import SqliteDB
-# === Add API-related imports ===
 from app.api import {Name}Api
 ```
 
-#### 2. Initialization Section (inside main function, after logging initialization)
+### Initialization and cleanup
 
-Construct before `try`, then initialize inside it after database setup:
+After logging setup, construct the client before the application `try` block. Initialize it inside the block after database setup:
 
 ```python
     {name}_api = {Name}Api()
@@ -115,11 +92,11 @@ Construct before `try`, then initialize inside it after database setup:
         # Close the optional database last.
 ```
 
-#### 3. Cleanup Section (inside the finally block)
+### One-shot clients
 
 If a one-shot client owns its connection within the request method, it does not need a `close()` call in `main()`. Call its `init(...)` only if it requires initialization outside the request method.
 
-#### 4. Use in Service (optional)
+### Optional service injection
 
 If the API client needs to be used by a feature's service, inject it during feature initialization:
 

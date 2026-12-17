@@ -27,7 +27,7 @@ See `check-python-code-style`:
 
 - For `find_by_id` and `find`, normalize `field_type` to lowercase: `simple` (default) or `full`.
 - List filters are optional. Convert `role_id` from an integer string. Ignore invalid `role_id` and blank or invalid `username` values.
-- List controls: `orderby` takes comma-separated `field:direction` pairs (`asc` or `desc`, e.g. `id:desc,username:asc`), default `id:desc`. `page` and `page_size` are positive integers; page numbering starts at 1 (default), with no size limit by default.
+- List controls: `orderby` takes comma-separated `field:direction` pairs (`asc` or `desc`, e.g. `id:desc,username:asc`), default `id:desc`. `page` and `page_size` are positive integers. Explicit `page` requires `page_size`. Size alone selects page 1; omit both for all items.
 - Raise `Error` for invalid controls, including `field_type`. Apply defaults only when omitted.
 
 ### Responses

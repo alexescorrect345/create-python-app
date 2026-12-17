@@ -44,7 +44,9 @@ See `check-python-code-style`:
 
 - Web Handlers parse path IDs, pass raw `field_type` as `raw_field_type` to `find_by_id`, and pass `payload = dict(request.query)` to `find(payload=payload)` for both filters and controls.
 - Both queries use `_validate_field_type` for case-insensitive conversion (default `simple`, error `INVALID_FIELD_TYPE`).
-- Use `app.common` helpers `validate_orderby`, `validate_page`, `validate_page_size` with `allow_none=raw_value is None`. Default only if omitted; malformed or empty strings raise matching common `INVALID_*` errors.
+- Use `app.common` helpers `validate_orderby`, `validate_page`, `validate_page_size`. Set `allow_none=True` only for omitted optional controls; malformed or empty strings raise matching common `INVALID_*` errors.
+- Explicit `page` (even `1`) requires `page_size`; otherwise raise `MISSING_PAGE_SIZE`.
+- Common validators cap each value at `2**63 - 1`. Reject offsets above that limit with `INVALID_PAGE` before calling the DAO.
 - `orderby`: comma-separated `field:direction` pairs (`asc`/`desc`); pass `None` if omitted for DAO default `id:desc`. `page`, `page_size`: positive integers or integer strings; defaults 1 and unlimited (`sys.maxsize`).
 
 ### `main.py`
@@ -183,7 +185,11 @@ class UserService:
         raw_page = payload.get("page")
         page = validate_page(raw_page, allow_none=raw_page is None) or 1
         raw_page_size = payload.get("page_size")
-        page_size = validate_page_size(raw_page_size, allow_none=raw_page_size is None) or sys.maxsize
+        page_size = validate_page_size(raw_page_size, allow_none=raw_page is None and raw_page_size is None) or sys.maxsize
+        if (page - 1) * page_size > 2**63 - 1:
+            message = f'invalid page for offset exceeding the signed 64-bit limit with page={page}, page_size={page_size}'
+            self._logger.error(message)
+            raise Error(CommonErrc.INVALID_PAGE.value, message)
 
         role_id = self._validate_role_id(payload.get("role_id"), allow_none=True)
         params: dict[str, Any] = {}

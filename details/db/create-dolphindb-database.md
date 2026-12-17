@@ -8,6 +8,10 @@
 
 ## Implementation
 
+`DolphinDB` inherits the default-only constructor from `DB`. Call `db.init(config)` to validate configuration before `await db.connect()`.
+
+This adapter uses `asyncio.to_thread()` and requires explicit developer approval.
+
 ```python
 import asyncio
 import logging
@@ -15,7 +19,7 @@ from typing import Any
 
 import dolphindb as ddb
 
-from app.common import Error
+from app.common import Errc as CommonErrc, Error
 from app.db import DB
 from app.db.common import Errc as DbErrc
 
@@ -86,62 +90,79 @@ class DolphinDB(DB):
         cls._logger.error(message)
         raise Error(DbErrc.INVALID_VALUE_TYPE.value, message)
 
-    def __init__(self, config: dict[str, Any]) -> None:
-        """Initialize DolphinDB database connection
+    def init(self, config: dict[str, Any]) -> None:
+        """Validate and store DolphinDB configuration without opening a connection."""
+        self._logger.info('ready to initialize database')
+        if self._closed or self._config:
+            message = 'database is already initialized or closed'
+            self._logger.error(message)
+            raise Error(CommonErrc.INVALID_CONFIG.value, message)
+        if not isinstance(config, dict):
+            message = 'invalid DolphinDB configuration table'
+            self._logger.error(message)
+            raise Error(CommonErrc.INVALID_CONFIG.value, message)
 
-        Args:
-            config: Configuration dict
-        """
-        super().__init__(config)
+        for key, errc in (
+            ('host', DbErrc.MISSING_HOST),
+            ('port', DbErrc.MISSING_PORT),
+            ('userid', DbErrc.MISSING_USERID),
+            ('password', DbErrc.MISSING_PASSWORD),
+        ):
+            if key not in config:
+                message = f'missing DolphinDB configuration with key={key}'
+                self._logger.error(message)
+                raise Error(errc.value, message)
+        if (
+            any(not isinstance(config[key], str) or not config[key].strip() for key in ('host', 'userid', 'password'))
+            or type(config["port"]) is not int or not 1 <= config["port"] <= 65535
+            or type(config.get("reconnect_count", 0)) is not int or config.get("reconnect_count", 0) < 0
+            or any(
+                config.get(key) is not None and (type(config[key]) is not int or config[key] <= 0)
+                for key in ('read_timeout_s', 'write_timeout_s')
+            )
+        ):
+            message = 'invalid database configuration'
+            self._logger.error(message)
+            raise Error(CommonErrc.INVALID_CONFIG.value, message)
+        self._config = config
+        self._logger.info('succeeded to initialize database')
 
     async def connect(self) -> None:
         """Async connect to DolphinDB database
 
         Behavior:
-        1. Validate host, port, userid, and password configuration
+        1. Require configuration initialized by init()
         2. Create a DolphinDB session
         3. Connect with reconnect and timeout settings
 
         Raises:
             Error:
-                - Missing host config: DbErrc.MISSING_HOST
-                - Missing port config: DbErrc.MISSING_PORT
-                - Missing userid config: DbErrc.MISSING_USERID
-                - Missing password config: DbErrc.MISSING_PASSWORD
+                - Configuration not initialized: CommonErrc.MISSING_CONFIG
                 - Connection failed: DbErrc.FAILED_TO_CONNECT
         """
-        if "host" not in self._config:
-            message = f'missing host with config={self._config}'
+        self._logger.info('ready to connect to database')
+        if self._closed or self.is_connected():
+            message = 'database is already connected or closed'
             self._logger.error(message)
-            raise Error(DbErrc.MISSING_HOST.value, message)
-
-        if "port" not in self._config:
-            message = f'missing port with config={self._config}'
+            raise Error(DbErrc.FAILED_TO_CONNECT.value, message)
+        if not self._config:
+            message = 'missing DolphinDB configuration; call init() before connect()'
             self._logger.error(message)
-            raise Error(DbErrc.MISSING_PORT.value, message)
-
-        if "userid" not in self._config:
-            message = f'missing userid with config={self._config}'
-            self._logger.error(message)
-            raise Error(DbErrc.MISSING_USERID.value, message)
-
-        if "password" not in self._config:
-            message = f'missing password with config={self._config}'
-            self._logger.error(message)
-            raise Error(DbErrc.MISSING_PASSWORD.value, message)
+            raise Error(CommonErrc.MISSING_CONFIG.value, message)
 
         host = self._config["host"]
         port = self._config["port"]
         userid = self._config["userid"]
         password = self._config["password"]
         reconnect_count = self._config.get("reconnect_count", 0)
-        read_timeout_s = self._config.get("read_timeout_s", None)
-        write_timeout_s = self._config.get("write_timeout_s", None)
+        read_timeout_s = self._config.get("read_timeout_s")
+        write_timeout_s = self._config.get("write_timeout_s")
 
+        connected = False
+        connection_error: Exception | None = None
         try:
             self._connection = ddb.Session()
-
-            await asyncio.to_thread(
+            connected = await asyncio.to_thread(
                 self._connection.connect,
                 host=host,
                 port=port,
@@ -152,38 +173,36 @@ class DolphinDB(DB):
                 readTimeout=read_timeout_s,
                 writeTimeout=write_timeout_s,
             )
-
-            self._logger.info(f'succeeded to connect to dolphindb database with host={host}, port={port}, userid={userid}')
-
         except Exception as e:
+            connection_error = e
+
+        if not connected:
+            if self._connection is not None:
+                try:
+                    await asyncio.to_thread(self._connection.close)
+                except Exception:
+                    self._logger.exception('failed to close rejected connection')
             self._connection = None
             message = f'failed to connect to dolphindb database with host={host}, port={port}, userid={userid}'
             self._logger.error(message)
-            raise Error(DbErrc.FAILED_TO_CONNECT.value, message) from e
+            raise Error(DbErrc.FAILED_TO_CONNECT.value, message) from connection_error
+        self._logger.info(f'succeeded to connect to dolphindb database with host={host}, port={port}, userid={userid}')
 
     async def close(self) -> None:
-        """Async close DolphinDB database connection
-
-        Actions:
-        1. Close database connection
-        2. Clean up connection object
-
-        Raises:
-            Error: Close failed with DbErrc.FAILED_TO_DISCONNECT
-        """
-        if self.is_connected():
+        if self._closed:
+            self._logger.info('database is already closed')
+            return
+        self._logger.info('ready to close database')
+        self._closed = True
+        connection = self._connection
+        self._connection = None
+        if connection is not None:
             try:
-                await asyncio.to_thread(self._connection.close)
-                self._logger.info(f'succeeded to close dolphindb database connection with host={self._config["host"]}, port={self._config["port"]}, userid={self._config["userid"]}')
-
-            except Exception as e:
-                message = f'failed to close dolphindb database connection with host={self._config["host"]}, port={self._config["port"]}, userid={self._config["userid"]}'
-                self._logger.error(message)
-                raise Error(DbErrc.FAILED_TO_DISCONNECT.value, message) from e
-
-            self._connection = None
-        else:
-            self._logger.info(f'succeeded to close dolphindb database connection with host={self._config["host"]}, port={self._config["port"]}, userid={self._config["userid"]}')
+                await asyncio.to_thread(connection.close)
+            except Exception:
+                self._logger.exception('failed to close database')
+                return
+        self._logger.info('succeeded to close database')
 
     async def exec(
         self,
@@ -208,6 +227,10 @@ class DolphinDB(DB):
                 - Empty script: DbErrc.MISSING_SCRIPT
                 - Execution failed: DbErrc.FAILED_TO_EXEC
         """
+        if not self.is_connected():
+            message = 'database is not connected'
+            self._logger.error(message)
+            raise Error(DbErrc.NOT_CONNECTED.value, message)
         if not script.strip():
             message = f'missing script with host={self._config["host"]}, port={self._config["port"]}, userid={self._config["userid"]}'
             self._logger.error(message)
@@ -218,7 +241,7 @@ class DolphinDB(DB):
             return result
 
         except Exception as e:
-            message = f'failed to execute script with host={self._config["host"]}, port={self._config["port"]}, userid={self._config["userid"]}, script={script.strip()}, params={params}'
+            message = f'failed to execute script with host={self._config["host"]}, port={self._config["port"]}, userid={self._config["userid"]}'
             self._logger.error(message)
             raise Error(DbErrc.FAILED_TO_EXEC.value, message) from e
 
@@ -245,18 +268,21 @@ class DolphinDB(DB):
                 - Empty scripts: DbErrc.MISSING_SCRIPT
                 - Execution failed: DbErrc.FAILED_TO_EXEC
         """
-        params_list = params_list or []
+        if not self.is_connected():
+            message = 'database is not connected'
+            self._logger.error(message)
+            raise Error(DbErrc.NOT_CONNECTED.value, message)
         if not scripts:
             message = f'missing scripts with host={self._config["host"]}, port={self._config["port"]}, userid={self._config["userid"]}'
             self._logger.error(message)
             raise Error(DbErrc.MISSING_SCRIPT.value, message)
 
-        result_list: list[Any] = []
-
+        params_list = params_list or []
         try:
             script_count = len(scripts)
             self._logger.debug(f'batch executing {script_count} scripts with host={self._config["host"]}, port={self._config["port"]}, userid={self._config["userid"]}')
 
+            result_list: list[Any] = []
             for i, script in enumerate(scripts):
                 params = params_list[i] if i < len(params_list) else None
                 result = await self._exec_once(script, params)
@@ -267,7 +293,7 @@ class DolphinDB(DB):
             return result_list
 
         except Exception as e:
-            message = f'failed to batch execute scripts with host={self._config["host"]}, port={self._config["port"]}, userid={self._config["userid"]}, scripts={scripts}, params_list={params_list}'
+            message = f'failed to batch execute scripts with host={self._config["host"]}, port={self._config["port"]}, userid={self._config["userid"]}'
             self._logger.error(message)
             raise Error(DbErrc.FAILED_TO_EXEC.value, message) from e
 
@@ -285,13 +311,13 @@ class DolphinDB(DB):
         Returns:
             DolphinDB execution result, or None if no return value
         """
-        self._logger.debug(f'executing script={script.strip()}, params={params}')
+        self._logger.debug('ready to execute script')
 
         if params is None:
             result = await asyncio.to_thread(self._connection.run, script)
         else:
             result = await asyncio.to_thread(self._connection.run, script, *params)
 
-        self._logger.debug(f'succeeded to execute script with script={script.strip()}, params={params}')
+        self._logger.debug('succeeded to execute script')
         return result
 ```

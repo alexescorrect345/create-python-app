@@ -146,6 +146,8 @@ Use `{project}::{module}::{number}`, replacing `myapp` with the project name. Ob
 | `FAILED_TO_*` | `300`–`399` |
 
 - Assign the next free number per category in each module (`common`, `api`, `db`, or feature name).
+- For background tasks, add `FAILED_TO_INIT_TASK` to `app/common.py`'s `Errc` using the approved `FAILED_TO_*` range.
+- For tasks using `task_interval_s`, add `MISSING_TASK_INTERVAL_S` and `INVALID_TASK_INTERVAL_S` to the same enum using their approved ranges.
 - Treat codes as opaque strings. Use `Errc.XXX.value` in business code, never literals.
 - Update affected documentation, including `doc/WEB_API.md`, when adding or renumbering codes.
 
@@ -380,10 +382,12 @@ def validate_page(raw_page: Any, allow_none: bool = False) -> int | None:
         message = f'failed to parse page for not an integer with raw_page={raw_page}'
         raise Error(Errc.INVALID_PAGE.value, message) from e
 
-    if page < 1:
+    if not 1 <= page <= 2**63 - 1:
         if allow_none:
             return None
-        message = f'invalid page for value less than 1 with page={page}'
+        reason = 'value less than 1' if page < 1 else 'exceeding the signed 64-bit limit'
+        context = f'page={page}' if page.bit_length() <= 64 else f'bit_length={page.bit_length()}'
+        message = f'invalid page for {reason} with {context}'
         raise Error(Errc.INVALID_PAGE.value, message)
     return page
 
@@ -407,10 +411,12 @@ def validate_page_size(raw_page_size: Any, allow_none: bool = False) -> int | No
         message = f'failed to parse page_size for not an integer with raw_page_size={raw_page_size}'
         raise Error(Errc.INVALID_PAGE_SIZE.value, message) from e
 
-    if page_size < 1:
+    if not 1 <= page_size <= 2**63 - 1:
         if allow_none:
             return None
-        message = f'invalid page_size for value less than 1 with page_size={page_size}'
+        reason = 'value less than 1' if page_size < 1 else 'exceeding the signed 64-bit limit'
+        context = f'page_size={page_size}' if page_size.bit_length() <= 64 else f'bit_length={page_size.bit_length()}'
+        message = f'invalid page_size for {reason} with {context}'
         raise Error(Errc.INVALID_PAGE_SIZE.value, message)
     return page_size
 ```
@@ -455,20 +461,16 @@ class Worker:
         if raw_name is None:
             if allow_none:
                 return None
-            message = 'missing name'
-            self._logger.error(message)
-            raise Error(Errc.MISSING_CONFIG.value, message)
+            raise Error(Errc.MISSING_CONFIG.value, 'missing name')
         if not isinstance(raw_name, str):
-            message = f'invalid name for not a string with raw_name={raw_name}'
-            self._logger.error(message)
             if allow_none:
                 return None
+            message = f'invalid name for not a string with raw_name={raw_name}'
             raise Error(Errc.INVALID_CONFIG.value, message)
         if not raw_name.strip():
-            message = f'invalid name for blank with raw_name={raw_name}'
-            self._logger.error(message)
             if allow_none:
                 return None
+            message = f'invalid name for blank with raw_name={raw_name}'
             raise Error(Errc.INVALID_CONFIG.value, message)
         return raw_name
 
@@ -486,7 +488,7 @@ Use the indexed templates in order:
 - **6–8**: For API clients, create `app/api/__init__.py` and `app/api/common.py`. Add `app/api/api.py` only for HTTP base classes.
 - **9**: Add the selected database's configuration, shared layer, and implementation. Skip all three without a database.
 - **10**: Add `app/task.py` for background or scheduled tasks, with or without a database.
-- **11**: Create `app/main.py` using `asyncio.run(main())` for CLI or `web.run_app(app)` for Web.
+- **11**: For Web, first create `app/middleware.py` from `web.md`. Create `app/main.py` using `asyncio.run(main())` for CLI or `web.run_app(app)` for Web.
 
 ## Feature Creation Process
 
@@ -509,6 +511,7 @@ class Errc(Enum):
     MISSING_ROLE_ID = 'myapp::user::100'
     MISSING_USERNAME = 'myapp::user::101'
     MISSING_PASSWORD = 'myapp::user::102'
+    MISSING_USER_FIELD = 'myapp::user::103'
 
     INVALID_ROLE_ID = 'myapp::user::200'
     INVALID_USERNAME = 'myapp::user::201'

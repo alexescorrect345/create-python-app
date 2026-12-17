@@ -1,48 +1,27 @@
-## DAO Layer
+## DAO: `app/feature/{name}/dao.py`
 
-### Module Location
+Persist data only. Execute database scripts or helper calls, return raw persistence results and raise only database errors. Leave business logic, parameter validation and business errors to the Service.
 
-`app/feature/user/dao.py`
+See `check-python-code-style`:
 
-### DAO Layer Responsibilities
+- `naming.md`: operation names across layers and container names.
+- `typing.md`: member order.
+- `logic.md`: string quotes, initialization and dependency checks.
+- `exception.md`: error codes and propagation.
+- `log.md`: error logging.
 
-1. **Only responsible for database persistence operations**: Execute database scripts or database helper calls, return raw persistence results
-2. **No business logic handling**: No data validation, no business error throwing
-3. **Throw database errors**: Only throw DB errors
-4. **Parameter validation**: Not validated at DAO layer (handled by Service layer)
-5. **Database-specific implementation is allowed**: DAO methods can use different access patterns based on the selected database (for example, SQL scripts for SQLite, DFS/table helper calls for DolphinDB)
+### Operation Order
 
-### Rules
+`init_table` → `insert`/`batch_insert` → `upsert`/`upsert_*` → `update`/`update_*` → `delete`/`delete_*` → `find`/`find_*` (e.g. `find_by_id`, `find_by_username`, `find`).
 
-#### Method Ordering
+Skip operations the database does not need. Upserts (e.g. `upsert_by_id`) are optional and DolphinDB-specific.
 
-The order of methods in a DAO class should follow this sequence:
+### Database Scripts
 
-1. **init_table**: Table initialization
-2. **insert / batch_insert**: Insert and related methods (e.g., insert, batch_insert)
-3. **upsert / upsert_***: Upsert and related methods (DolphinDB-specific and optional, e.g., upsert_by_id)
-4. **update / update_***: Update and related methods (e.g., update_by_id, update)
-5. **delete / delete_***: Delete and related methods (e.g., delete_by_id, delete)
-6. **find / find_***: Find and related methods (e.g., find_by_id, find_by_username, find)
-
-This order ensures a logical flow from table setup → data manipulation → data retrieval.
-
-Skip methods that are not needed by the selected database. For example, `upsert` usually only exists in DolphinDB-based DAOs.
-
-#### Database Script String Conventions
-
-- Use **single quotes** for SQL statements or other database query script strings
-- When the statement itself contains single quotes, use **double quotes**
-- For database scripts that need line breaks, use **three single quotes** (`'''`)
-- Query/script fragments used in concatenation (such as column names, condition fragments, etc.) must also follow the rules above
+Apply `logic.md` string quotes to scripts and concatenated fragments in both databases. Use `'''` for multiline scripts. The examples use SQLite SQL and placeholders; use DolphinDB scripts or DFS/table helpers instead for DolphinDB.
 
 ```python
-# ✅ Correct: Use single quotes for database scripts
-script = f'SELECT id, username, password FROM {self._TABLE_NAME} WHERE id = ?'
-script = f'INSERT INTO {self._TABLE_NAME} (username, password) VALUES (?, ?)'
-update_clause_list.append('username = ?')
-
-# ✅ Correct: Use three single quotes for multi-line database scripts
+# Correct: Use three single quotes for multi-line database scripts
 script = f'''
 CREATE TABLE IF NOT EXISTS {self._TABLE_NAME} (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -51,12 +30,7 @@ CREATE TABLE IF NOT EXISTS {self._TABLE_NAME} (
 )
 '''
 
-# ✅ Correct: Use double quotes when the script itself contains single quotes
-script = f"SELECT * FROM {self._TABLE_NAME} WHERE username = '{username}'"
-
-# ❌ Wrong: Use double quotes for a normal script string
-script = f"SELECT id, username, password FROM {self._TABLE_NAME} WHERE id = ?"
-# ❌ Wrong: Use three double quotes for a multi-line script
+# Incorrect: Use three double quotes for a multi-line script
 script = f"""
 CREATE TABLE IF NOT EXISTS {self._TABLE_NAME} (
     id INTEGER PRIMARY KEY AUTOINCREMENT
@@ -64,28 +38,23 @@ CREATE TABLE IF NOT EXISTS {self._TABLE_NAME} (
 """
 ```
 
-The examples above use SQL-style scripts for illustration. When using `DolphinDB`, keep the same string formatting rules, but follow DolphinDB script syntax and database helper APIs instead of SQLite-specific SQL syntax.
+### Database Field Names
 
-#### Variable Naming for Database Fields
-
-- If a variable represents a field in a database record, the variable naming should match the database field name (when no conflict exists)
-- For example: If the primary key field of table `t_user` is `id`, use `id` instead of `user_id` as the variable name
+In both databases, match variable names to record fields unless names conflict (e.g. `id` for `t_user.id`).
 
 ```python
-# ✅ Correct: Use variable name matching the database field
+# Correct: Use variable name matching the database field
 script = f'SELECT id, username, password FROM {self._TABLE_NAME} WHERE id = ?'
-rows = await self._db.exec(script=script, params=(id,))
+row_list = await self._db.exec(script=script, params=(id,))
 
-# ❌ Wrong: Use user_id instead of id
+# Incorrect: Use user_id instead of id
 script = f'SELECT id, username, password FROM {self._TABLE_NAME} WHERE id = ?'
-rows = await self._db.exec(script=script, params=(user_id,))  # Should use id
+row_list = await self._db.exec(script=script, params=(user_id,))  # Should use id
 ```
 
-The naming rule above applies to all supported databases. The code snippet is SQL-style only; when using `DolphinDB`, keep the same field names but use DolphinDB query scripts or DB helpers instead of SQLite-style parameter placeholders.
+### Script Construction Lists
 
-#### SQL Construction List Naming
-
-Local lists used to build database scripts must use a singular element name with the `_list` suffix. Use the following names consistently in SQLite and DolphinDB implementations:
+Use these local names in both SQLite and DolphinDB:
 
 | Variable | Purpose |
 |----------|---------|
@@ -96,7 +65,7 @@ Local lists used to build database scripts must use a singular element name with
 | `order_part_list` | Sorting fragments |
 | `count_value_list` | Bound parameters for count queries |
 
-#### Sorting Field Whitelist
+### Sorting Field Whitelist
 
 - Validate sort field names against a whitelist before interpolating them into database scripts.
 - When API sort field names match database column names and only membership checks are needed, use a `set` named `_ORDER_FIELD_SET`. Do not use a dictionary with identical keys and values for this purpose.
@@ -105,38 +74,30 @@ Local lists used to build database scripts must use a singular element name with
 
 ### Dependency Injection Pattern
 
-DAO uses **Setter Injection** pattern for dependency injection:
-
-1. **Constructor injection for required dependencies**:
-   - `__init__(config)` - Inject configuration dictionary
-
-2. **Setter method injection for optional dependencies**:
-   - `set_db(db)` - Inject database instance
-
-3. **Lazy initialization**:
-   - DAO can be created first, DB dependency injected later
-   - Provides more flexible object lifecycle management
+Call `set_db(db)` after construction. DolphinDB then requires `init(config)` with its configuration table. SQLite needs neither configuration nor `init()`.
 
 ### DAO Initialization Example
 
 ```python
-from app.feature.user.dao import UserDao
+from app.feature.user import UserDao
 
 # Initialize in main.py
-user_dao = UserDao(config=config)
+user_dao = UserDao()
 user_dao.set_db(db=db)
+# DolphinDB DAO only:
+# user_dao.init(config=config["app"]["db"]["dolphindb"])
 ```
 
 ### Complete UserDao Template (SQLite Example)
 
-> ⚠️ The following example is a `SqliteDB`-specific DAO template. When using `DolphinDB`, create a database-specific DAO implementation with DolphinDB table initialization, write helpers, query scripts, result mapping, and ID handling.
+> The following example is a `SqliteDB`-specific DAO template. When using `DolphinDB`, create a database-specific DAO implementation with DolphinDB table initialization, write helpers, query scripts, result mapping, and ID handling.
 >
 > `_INIT_SEQ` is the first ID generated for a new table. Initialize `sqlite_sequence`
 > to `_INIT_SEQ - 1`, and never lower an existing sequence during startup.
 
 ```python
-import sys
 import logging
+import sys
 from typing import Any
 
 from app.common import Error, Pagination
@@ -145,21 +106,17 @@ from app.db.common import Errc as DbErrc
 from app.feature.user.common import FieldType
 from app.feature.user.field import RoleField, UserField
 
+
 class UserDao:
     """User Data Access Object"""
 
-    _logger = logging.getLogger(__name__)
     _TABLE_NAME = 't_user'
     _INIT_SEQ = 1000000
     _ORDER_FIELD_SET = {'id', 'username', 'role_id'}
+    _logger = logging.getLogger(__name__)
 
-    def __init__(self, config: dict[str, Any]) -> None:
-        """Initialize
-
-        Args:
-            config: Configuration dictionary
-        """
-        self._config = config
+    def __init__(self) -> None:
+        """Set default dependency state."""
         self._db: DB | None = None
 
     def set_db(self, db: DB) -> None:
@@ -180,7 +137,7 @@ class UserDao:
             Error: Thrown when database operation fails
         """
         if self._db is None:
-            message = f'missing db with {self._TABLE_NAME}'
+            message = f'missing db with table={self._TABLE_NAME}'
             self._logger.error(message)
             raise Error(DbErrc.MISSING_DB.value, message)
 
@@ -219,7 +176,7 @@ class UserDao:
         )
         self._logger.info(f'succeeded to initialize {self._TABLE_NAME} table')
 
-    async def insert(self, user_field: UserField) -> Any:
+    async def insert(self, user_field: UserField) -> int:
         """Insert user
 
         Args:
@@ -229,26 +186,30 @@ class UserDao:
             User ID
         """
         if self._db is None:
-            message = f'missing db with user_field={user_field}'
+            message = 'missing db'
             self._logger.error(message)
             raise Error(DbErrc.MISSING_DB.value, message)
 
         insert_script = f'INSERT INTO {self._TABLE_NAME} (username, password, role_id) VALUES (?, ?, ?)'
         query_script = 'SELECT last_insert_rowid()'
-        rows_lists = await self._db.batch_exec(
+        result_list = await self._db.batch_exec(
             scripts=[insert_script, query_script],
             params_list=[(user_field.username, user_field.password, user_field.role_id), None]
         )
-        rows = rows_lists[1]
-        if not rows or rows[0][0] is None:
-            message = f'failed to find inserted user id with user_field={user_field}'
+        row_list = result_list[1]
+        if not row_list or row_list[0][0] is None:
+            message = 'failed to find inserted user id'
             self._logger.error(message)
             raise Error(DbErrc.FAILED_TO_FIND_INSERTED_ID.value, message)
-        id = int(rows[0][0])
-        self._logger.debug(f'succeeded to insert user with id={id}, user_field={user_field}')
+        id = int(row_list[0][0])
+        self._logger.debug(f'succeeded to insert user with id={id}')
         return id
 
-    async def update_by_id(self, id: Any, params: dict[str, Any]) -> None:
+    async def update_by_id(
+        self,
+        id: int,
+        params: dict[str, Any],
+    ) -> None:
         """Update user by ID
 
         Args:
@@ -262,7 +223,7 @@ class UserDao:
             Error: Thrown when update fails
         """
         if self._db is None:
-            message = f'missing db with id={id}, params={params}'
+            message = f'missing db with id={id}'
             self._logger.error(message)
             raise Error(DbErrc.MISSING_DB.value, message)
 
@@ -285,9 +246,9 @@ class UserDao:
         script_param_list.append(id)
         script = f'UPDATE {self._TABLE_NAME} SET {", ".join(update_clause_list)} WHERE id = ?'
         await self._db.exec(script=script, params=tuple(script_param_list))
-        self._logger.debug(f'succeeded to update user with id={id}, params={params}')
+        self._logger.debug(f'succeeded to update user with id={id}')
 
-    async def delete_by_id(self, id: Any) -> None:
+    async def delete_by_id(self, id: int) -> None:
         """Delete user by ID
 
         Args:
@@ -305,7 +266,11 @@ class UserDao:
         await self._db.exec(script=script, params=(id,))
         self._logger.debug(f'succeeded to delete user with id={id}')
 
-    async def find_by_id(self, id: Any, field_type: FieldType = FieldType.SIMPLE) -> UserField | None:
+    async def find_by_id(
+        self,
+        id: int,
+        field_type: FieldType = FieldType.SIMPLE,
+    ) -> UserField | None:
         """Find user by ID
 
         Args:
@@ -334,12 +299,12 @@ class UserDao:
             WHERE id = ?
             '''
 
-        rows = await self._db.exec(script=script, params=(id,))
-        if not rows:
+        row_list = await self._db.exec(script=script, params=(id,))
+        if not row_list:
             self._logger.debug(f'succeeded to find user by id with id={id}, result=None')
             return None
-        user_field = self._map_to_field(rows[0], field_type)
-        self._logger.debug(f'succeeded to find user by id with id={id}, user_field={user_field}')
+        user_field = self._map_to_field(row_list[0], field_type)
+        self._logger.debug(f'succeeded to find user by id with id={id}')
         return user_field
 
     async def find(
@@ -367,13 +332,12 @@ class UserDao:
         Returns:
             User field object list with pagination info
         """
-        params = params or {}
         if self._db is None:
-            message = f'missing db with params={params}, field_type={field_type}, page={page}, page_size={page_size}'
+            message = f'missing db with field_type={field_type}, page={page}, page_size={page_size}'
             self._logger.error(message)
             raise Error(DbErrc.MISSING_DB.value, message)
 
-        offset = (page - 1) * page_size
+        params = params or {}
         condition_list = []
         value_list: list[Any] = []
 
@@ -389,8 +353,6 @@ class UserDao:
             condition_list.append('u.role_id = ?')
             value_list.append(params["role_id"])
 
-        where_clause = ('WHERE ' + ' AND '.join(condition_list)) if condition_list else ''
-
         order_part_list = []
         for field, direction in (orderby or [('id', 'desc')]):
             if direction not in ('asc', 'desc'):
@@ -403,6 +365,7 @@ class UserDao:
                 raise Error(DbErrc.INVALID_ORDERBY.value, message)
             order_part_list.append(f'u.{field} {direction.upper()}')
 
+        where_clause = ('WHERE ' + ' AND '.join(condition_list)) if condition_list else ''
         order_clause = 'ORDER BY ' + ', '.join(order_part_list)
 
         if field_type == FieldType.FULL:
@@ -425,18 +388,18 @@ class UserDao:
 
         count_script = f'SELECT COUNT(*) FROM {self._TABLE_NAME} u {where_clause}'
 
+        offset = (page - 1) * page_size
         value_list.extend([page_size, offset])
         # exclude pagination params (page_size, offset) for count query
         count_value_list = value_list[:-2]
 
-        rows_list = await self._db.batch_exec(
+        result_list = await self._db.batch_exec(
             scripts=[script, count_script],
             params_list=[tuple(value_list), tuple(count_value_list) if count_value_list else None]
         )
-        rows = rows_list[0]
-        count_rows = rows_list[1]
+        count_row_list = result_list[1]
 
-        total = count_rows[0][0] if count_rows else 0
+        total = count_row_list[0][0] if count_row_list else 0
         total_pages = (total + page_size - 1) // page_size if total > 0 else 0
         pagination = Pagination(
             page=page,
@@ -446,11 +409,16 @@ class UserDao:
             has_next=page < total_pages if total_pages > 0 else False,
             has_prev=page > 1 and total > 0
         )
-        items = [self._map_to_field(result, field_type) for result in (rows if rows else [])]
-        self._logger.debug(f'succeeded to find users with params={params}, field_type={field_type}, page={page}, page_size={page_size}, total={total}')
-        return items, pagination
+        row_list = result_list[0]
+        user_field_list = [self._map_to_field(result, field_type) for result in (row_list if row_list else [])]
+        self._logger.debug(f'succeeded to find users with field_type={field_type}, page={page}, page_size={page_size}, total={total}')
+        return user_field_list, pagination
 
-    def _map_to_field(self, result: tuple[Any, ...], field_type: FieldType = FieldType.SIMPLE) -> UserField:
+    def _map_to_field(
+        self,
+        result: tuple[Any, ...],
+        field_type: FieldType = FieldType.SIMPLE,
+    ) -> UserField:
         if field_type == FieldType.FULL:
             return UserField(
                 id=result[0],
@@ -473,37 +441,38 @@ class UserDao:
 
 ### Complete UserDao Template (DolphinDB Example)
 
-> ⚠️ This example uses DolphinDB scripts executed through `exec` and `batch_exec`. Because DolphinDB has no SQLite-style auto-increment, `insert` generates IDs internally via `max(id) + 1` (starting from `_INIT_SEQ` for an empty table) and returns the generated ID — matching the SQLite DAO contract. Upsert uses `upsert!`, and query operations load DFS tables with DolphinDB scripts. For `append!` and `upsert!`, keep the input table columns aligned with the target DFS table schema, including the actual `id` type.
+> This example uses DolphinDB scripts executed through `exec` and `batch_exec`. Assume a single writer for ID allocation. Because DolphinDB has no SQLite-style auto-increment, `insert` generates IDs internally via `max(id) + 1` (starting from `_INIT_SEQ` for an empty table) and returns the generated ID — matching the SQLite DAO contract. Upsert uses `upsert!`, and query operations load DFS tables with DolphinDB scripts. For `append!` and `upsert!`, keep the input table columns aligned with the target DFS table schema, including the actual `id` type.
 
 ```python
-import sys
 import logging
+import sys
 from typing import Any
 
 import pandas as pd
 
-from app.common import Error, Pagination
+from app.common import (
+    Errc as CommonErrc,
+    Error,
+    Pagination,
+)
 from app.db import DB
 from app.db.common import Errc as DbErrc
 from app.db.DolphinDB import DolphinDB
 from app.feature.user.common import FieldType
 from app.feature.user.field import RoleField, UserField
 
+
 class UserDao:
     """User Data Access Object"""
 
-    _logger = logging.getLogger(__name__)
     _TABLE_NAME = 't_user'
     _INIT_SEQ = 1000000
     _ORDER_FIELD_SET = {'id', 'username', 'role_id'}
+    _logger = logging.getLogger(__name__)
 
-    def __init__(self, config: dict[str, Any]) -> None:
-        """Initialize
-
-        Args:
-            config: Configuration dictionary
-        """
-        self._config = config
+    def __init__(self) -> None:
+        """Set default configuration and dependency state."""
+        self._config: dict[str, Any] = {}
         self._db: DB | None = None
 
     def set_db(self, db: DB) -> None:
@@ -513,6 +482,28 @@ class UserDao:
             db: Database instance
         """
         self._db = db
+
+    def init(self, config: dict[str, Any]) -> None:
+        """Validate and store the DolphinDB configuration table."""
+        self._logger.info('ready to initialize user DAO')
+        if self._config:
+            message = 'user DAO is already initialized'
+            self._logger.error(message)
+            raise Error(CommonErrc.INVALID_CONFIG.value, message)
+        if self._db is None:
+            message = 'missing db'
+            self._logger.error(message)
+            raise Error(DbErrc.MISSING_DB.value, message)
+        if not isinstance(config, dict):
+            message = 'invalid DolphinDB DAO configuration with reason=expected_dict'
+            self._logger.error(message)
+            raise Error(CommonErrc.INVALID_CONFIG.value, message)
+        if not isinstance(config.get("db_path"), str) or not config["db_path"].strip():
+            message = 'invalid DolphinDB DAO configuration with key=db_path'
+            self._logger.error(message)
+            raise Error(CommonErrc.INVALID_CONFIG.value, message)
+        self._config = config
+        self._logger.info('succeeded to initialize user DAO')
 
     async def init_table(self) -> None:
         """Initialize DFS table
@@ -524,7 +515,7 @@ class UserDao:
             Error: Thrown when database operation fails
         """
         if self._db is None:
-            message = f'missing db with {self._TABLE_NAME}'
+            message = f'missing db with table={self._TABLE_NAME}'
             self._logger.error(message)
             raise Error(DbErrc.MISSING_DB.value, message)
 
@@ -544,7 +535,7 @@ class UserDao:
         await self._db.exec(create_table_script)
         self._logger.info(f'succeeded to initialize {self._TABLE_NAME} table in dfs://{self._config["db_path"]}')
 
-    async def insert(self, user_field: UserField) -> Any:
+    async def insert(self, user_field: UserField) -> int:
         """Insert user
 
         Note:
@@ -563,10 +554,10 @@ class UserDao:
         Raises:
             Error: Thrown when database operation fails
         """
-        ids = await self.batch_insert([user_field])
-        return ids[0]
+        id_list = await self.batch_insert([user_field])
+        return id_list[0]
 
-    async def batch_insert(self, user_list: list[UserField]) -> list[Any]:
+    async def batch_insert(self, user_list: list[UserField]) -> list[int]:
         """Insert a batch of users
 
         Note:
@@ -595,26 +586,29 @@ class UserDao:
             return []
 
         if self._db is None:
-            message = f'missing db with user_list={user_list}'
+            message = 'missing db'
             self._logger.error(message)
             raise Error(DbErrc.MISSING_DB.value, message)
 
         # Generate sequential IDs starting from max(id) + 1 (or _INIT_SEQ for empty tables).
         max_id_script = f'select max(id) as max_id from loadTable("dfs://{self._config["db_path"]}", "{self._TABLE_NAME}")'
-        max_rows = await self._db.exec(max_id_script)
-        val = max_rows.iloc[0]["max_id"] if (max_rows is not None and not max_rows.empty) else None
+        max_id_df = await self._db.exec(max_id_script)
+        val = max_id_df.iloc[0]["max_id"] if (max_id_df is not None and not max_id_df.empty) else None
         base_id = self._INIT_SEQ - 1 if (val is None or pd.isna(val)) else int(val)
 
-        ids = [base_id + i for i in range(1, len(user_list) + 1)]
-        for item, id in zip(user_list, ids):
+        id_list = [base_id + i for i in range(1, len(user_list) + 1)]
+        for item, id in zip(user_list, id_list):
             item.id = id
 
         await self._db.exec(
             script=f'append!{{loadTable("dfs://{self._config["db_path"]}", "{self._TABLE_NAME}")}}',
-            params=(pd.DataFrame([item.to_dict() for item in user_list]),),
+            params=(pd.DataFrame(
+                    [(item.id, item.username, item.password, item.role_id) for item in user_list],
+                    columns=['id', 'username', 'password', 'role_id'],
+                ),),
         )
-        self._logger.debug(f'succeeded to insert user with ids={ids}, user_count={len(user_list)}')
-        return ids
+        self._logger.debug(f'succeeded to insert user with id_list={id_list}, user_count={len(user_list)}')
+        return id_list
 
     async def upsert(self, user_field: UserField | list[UserField]) -> None:
         """Upsert user
@@ -629,7 +623,7 @@ class UserDao:
             user_field: User field object or list of user field objects
         """
         if self._db is None:
-            message = f'missing db with user_field={user_field}'
+            message = 'missing db'
             self._logger.error(message)
             raise Error(DbErrc.MISSING_DB.value, message)
 
@@ -641,12 +635,19 @@ class UserDao:
         await self._db.exec(
             script=f'upsert!{{loadTable("dfs://{self._config["db_path"]}", "{self._TABLE_NAME}")}}',
             # ignoreNull=False means NULL values in newData will also overwrite existing values.
-            params=(pd.DataFrame([item.to_dict() for item in user_list]), False, 'id'),
+            params=(pd.DataFrame(
+                    [(item.id, item.username, item.password, item.role_id) for item in user_list],
+                    columns=['id', 'username', 'password', 'role_id'],
+                ), False, 'id'),
         )
         self._logger.debug(f'succeeded to upsert user with user_count={len(user_list)}')
         return None
 
-    async def update_by_id(self, id: Any, params: dict[str, Any]) -> None:
+    async def update_by_id(
+        self,
+        id: int,
+        params: dict[str, Any],
+    ) -> None:
         """Update user by ID
 
         Args:
@@ -660,7 +661,7 @@ class UserDao:
             Error: Thrown when update fails
         """
         if self._db is None:
-            message = f'missing db with id={id}, params={params}'
+            message = f'missing db with id={id}'
             self._logger.error(message)
             raise Error(DbErrc.MISSING_DB.value, message)
 
@@ -683,9 +684,9 @@ class UserDao:
         '''
 
         await self._db.exec(script)
-        self._logger.debug(f'succeeded to update user with id={id}, params={params}')
+        self._logger.debug(f'succeeded to update user with id={id}')
 
-    async def delete_by_id(self, id: Any) -> None:
+    async def delete_by_id(self, id: int) -> None:
         """Delete user by ID
 
         Args:
@@ -707,7 +708,11 @@ class UserDao:
         await self._db.exec(script)
         self._logger.debug(f'succeeded to delete user with id={id}')
 
-    async def find_by_id(self, id: Any, field_type: FieldType = FieldType.SIMPLE) -> UserField | None:
+    async def find_by_id(
+        self,
+        id: int,
+        field_type: FieldType = FieldType.SIMPLE,
+    ) -> UserField | None:
         """Find user by ID
 
         Args:
@@ -733,13 +738,13 @@ class UserDao:
             select id, username, password, role_id from loadTable("dfs://{self._config["db_path"]}", "{self._TABLE_NAME}") where id = {DolphinDB.to_literal(id)}
             '''
 
-        rows = await self._db.exec(script)
-        if rows is None or rows.empty:
+        row_list = await self._db.exec(script)
+        if row_list is None or row_list.empty:
             self._logger.debug(f'succeeded to find user by id with id={id}, result=None')
             return None
 
-        user_field = self._map_to_field(rows.iloc[0], field_type)
-        self._logger.debug(f'succeeded to find user by id with id={id}, user_field={user_field}')
+        user_field = self._map_to_field(row_list.iloc[0], field_type)
+        self._logger.debug(f'succeeded to find user by id with id={id}')
         return user_field
 
     async def find(
@@ -767,13 +772,12 @@ class UserDao:
         Returns:
             User field object list with pagination info
         """
-        params = params or {}
         if self._db is None:
-            message = f'missing db with params={params}, field_type={field_type}, page={page}, page_size={page_size}'
+            message = f'missing db with field_type={field_type}, page={page}, page_size={page_size}'
             self._logger.error(message)
             raise Error(DbErrc.MISSING_DB.value, message)
 
-        offset = (page - 1) * page_size
+        params = params or {}
         condition_list = []
 
         if params.get("username") is not None:
@@ -782,8 +786,6 @@ class UserDao:
             condition_list.append(f'password = {DolphinDB.to_literal(params["password"])}')
         if params.get("role_id") is not None:
             condition_list.append(f'role_id = {DolphinDB.to_literal(params["role_id"])}')
-
-        where_clause = ('where ' + ' and '.join(condition_list)) if condition_list else ''
 
         order_part_list = []
         for field, direction in (orderby or [('id', 'desc')]):
@@ -797,7 +799,9 @@ class UserDao:
                 raise Error(DbErrc.INVALID_ORDERBY.value, message)
             order_part_list.append(f'{field} {direction}')
 
+        where_clause = ('where ' + ' and '.join(condition_list)) if condition_list else ''
         order_clause = 'order by ' + ', '.join(order_part_list)
+        offset = (page - 1) * page_size
 
         if field_type == FieldType.FULL:
             query_script = f'''
@@ -822,7 +826,6 @@ class UserDao:
                 count_script,
             ]
         )
-        user_df = result_list[0] if result_list[0] is not None else pd.DataFrame()
         count_df = result_list[1] if result_list[1] is not None else pd.DataFrame()
 
         total = int(count_df.iloc[0]["total"]) if not count_df.empty else 0
@@ -835,26 +838,31 @@ class UserDao:
             has_next=page < total_pages if total_pages > 0 else False,
             has_prev=page > 1 and total > 0,
         )
-        items = [self._map_to_field(row, field_type) for _, row in user_df.iterrows()]
-        self._logger.debug(f'succeeded to find users with params={params}, field_type={field_type}, page={page}, page_size={page_size}, total={total}')
-        return items, pagination
+        user_df = result_list[0] if result_list[0] is not None else pd.DataFrame()
+        user_field_list = [self._map_to_field(row, field_type) for _, row in user_df.iterrows()]
+        self._logger.debug(f'succeeded to find users with field_type={field_type}, page={page}, page_size={page_size}, total={total}')
+        return user_field_list, pagination
 
-    def _map_to_field(self, row: pd.Series, field_type: FieldType) -> UserField:
+    def _map_to_field(
+        self,
+        row: pd.Series,
+        field_type: FieldType,
+    ) -> UserField:
         if field_type == FieldType.FULL:
             return UserField(
-                id=row["id"],
+                id=int(row["id"]),
                 username=str(row["username"]),
                 password=str(row["password"]),
-                role_id=row["role_id"],
+                role_id=int(row["role_id"]),
                 role=RoleField(
-                    id=row["t_role_id"],
+                    id=int(row["t_role_id"]),
                     name=str(row["role_name"]),
-                ),
+                ) if pd.notna(row["t_role_id"]) else None,
             )
         return UserField(
-            id=row["id"],
+            id=int(row["id"]),
             username=str(row["username"]),
             password=str(row["password"]),
-            role_id=row["role_id"],
+            role_id=int(row["role_id"]),
         )
 ```
