@@ -1,12 +1,55 @@
 ## Service: `app/feature/{name}/service.py`
 
-- Keep one service here regardless of size. A few small services may share it; otherwise use one file per class (`UserService.py`). Export all from `__init__.py`.
-- Own business rules. Reuse log-free `_validate_*` methods, async only for DAO access. Check the DAO at each public operation's entry.
-- Keep SQLite and DolphinDB logic, including ID generation, in the DAO. Match DAO parameter names, ID types and supported operations. Mirror optional `batch_insert` and `upsert` signatures from `dao.md` when available.
-- Without a database, omit DAO imports, state, injection and checks. Use the data source directly.
-- Web Handlers parse path IDs and pass raw `field_type` or `dict(request.query)` to `find_by_id` or `find`, respectively.
+Validate inputs, enforce business rules, build and return Field objects.
 
-### `main.py` (no service configuration)
+See `check-python-code-style`:
+
+- `naming.md`: file splitting, instance names and `FieldType` values.
+- `typing.md`: method order.
+- `log.md`: logger placement and error logging.
+- `logic.md`: initialization, dependency checks, field validation and the integer parsing example.
+
+### File and Class Layout
+
+- Export all Services from the feature's `__init__.py`, including split classes.
+- Start each class with a docstring.
+- Business method order (skip absent groups): `insert`/`insert_*`/`batch_insert` → `upsert`/`upsert_*` → `update`/`update_*` → `delete`/`delete_*` → `find_by_id` → `find` → other queries.
+
+### DAO Contract
+
+- One Service for both databases. Only the DAO accesses the database, binds parameters, runs SQL/scripts and generates IDs (SQLite `AUTOINCREMENT`; DolphinDB `max(id) + 1`, `_INIT_SEQ` if empty).
+- Match DAO ID types (`int` here, possibly `str`). Skip unsupported operations; mirror optional `batch_insert` and `upsert` signatures (DolphinDB, `dao.md`).
+- Match DAO parameter names exactly for corresponding parameters, locals and results. Correct: `find_by_id(id)`. Incorrect: `find_by_id(user_id)`.
+- Check DAO at each public operation's entry; private validators rely on it. Use `CommonErrc.MISSING_DAO` and include the ID when available.
+- No database: access the source directly; omit DAO imports, attributes, setters, injection and checks.
+
+### Field Validation
+
+- Set `check_exist=True` for usernames only on insert/update. Public operations decide whether a matching `UserField` conflicts.
+- Pass `payload.get("field")` without membership checks. Optional update fields and filters: set `allow_none=True`, omit `None` from DAO parameters.
+- Normalize integers before business checks or DAO calls; catch `Exception as e` for integer parsing.
+- Strip usernames; reject blanks. Passwords: non-empty strings, whitespace preserved.
+
+### User Operations
+
+| Method | Contract |
+|---|---|
+| `insert` | Require `role_id`, `username`, `password`. Any username match raises `USERNAME_ALREADY_EXISTS`. Omit `id` on creation; return DAO-generated ID. |
+| `update_by_id` | All three optional. Empty payload: return immediately. Otherwise load record or raise `MISSING_USER_FIELD`. Only another ID's username conflicts. Write valid changes only; skip empty writes. Return `None`. |
+| `delete_by_id` | Delete by ID; return `None`. |
+| `find_by_id` | `UserField` or `None` if absent. |
+| `find` | `(list[UserField], Pagination)`. Ignore invalid `role_id` and blank/invalid `username` filters. No uniqueness check. |
+
+### Query Processing
+
+- Web Handlers parse path IDs, pass raw `field_type` as `raw_field_type` to `find_by_id`, and pass `payload = dict(request.query)` to `find(payload=payload)` for both filters and controls.
+- Both queries use `_validate_field_type` for case-insensitive conversion (default `simple`, error `INVALID_FIELD_TYPE`).
+- Use `app.common` helpers `validate_orderby`, `validate_page`, `validate_page_size` with `allow_none=raw_value is None`. Default only if omitted; malformed or empty strings raise matching common `INVALID_*` errors.
+- `orderby`: comma-separated `field:direction` pairs (`asc`/`desc`); pass `None` if omitted for DAO default `id:desc`. `page`, `page_size`: positive integers or integer strings; defaults 1 and unlimited (`sys.maxsize`).
+
+### `main.py`
+
+Inject the DAO before use. This Service needs no configuration or `init()`.
 
 ```python
 from app.feature.user import UserService
@@ -15,7 +58,7 @@ user_service = UserService()
 user_service.set_user_dao(user_dao=user_dao)
 ```
 
-### `service.py`
+### `app/feature/user/service.py`
 
 ```python
 import logging
@@ -36,6 +79,8 @@ from app.feature.user.field import UserField
 
 
 class UserService:
+    """User Service"""
+
     _logger = logging.getLogger(__name__)
 
     def __init__(self) -> None:

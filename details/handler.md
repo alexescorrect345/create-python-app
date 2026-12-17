@@ -1,169 +1,62 @@
-## Handler Layer
+## Handler: `app/feature/{name}/handler.py`
 
-### Module Location
+Handle HTTP only. Delegate business logic and field validation to the Service (`service.md`); let business errors propagate to `error_middleware`. Use the same Handler for SQLite and DolphinDB.
 
-`app/feature/user/handler.py`
+See `check-python-code-style`:
 
-### Handler Layer Responsibilities
+- `naming.md`: operation names across layers.
+- `typing.md`: member order.
+- `logic.md`: initialization and dependency checks.
+- `exception.md`: error conversion, chaining and propagation.
+- `log.md`: error logging and missing-resource messages.
 
-1. **HTTP Request/Response Handling**: Extract HTTP parameters, return HTTP responses
-2. **Call Service Layer**: Delegate all business logic to the Service layer
-3. **No Business Error Handling**: Business errors are handled uniformly by the error middleware
-4. **Parameter Extraction**: Extract path parameters and request bodies; preserve raw query parameters for the Service layer to validate
+### Method and Route Order
 
-For JSON object request bodies, import and use the shared `read_json_object` helper from `app.common`. It rejects malformed JSON and top-level values that are not objects with `CommonErrc.INVALID_JSON`; do not duplicate JSON parsing and shape validation in individual handlers.
+- Define `register_routes` immediately after the setters.
+- Define public operations and register routes in this order: `insert`/`insert_*` → `update`/`update_*` → `delete`/`delete_*` → `find`/`find_*`.
 
-### Rules
+### Request and Service Rules
 
-#### HTTP Parameter Parsing and Business Field Validation
+- Match Service signatures and use exact parameter names for local arguments. Correct: `id=id`. Incorrect: `id=user_id`.
+- Parse path parameters in the Handler using the Service's ID type (`int` here, possibly `str`). Catch conversion failures locally with `except Exception as e` and use the matching `CommonErrc` (e.g. `INVALID_ID`).
+- Use `read_json_object` from `app.common` for JSON object bodies. Never duplicate parsing or shape checks. Malformed JSON and non-object bodies raise `Error` with `CommonErrc.INVALID_JSON.value`. Pass fields unchanged.
+- Never convert or validate query values here, even numeric strings. For lists, pass `payload: dict[str, str] = dict(request.query)` as `payload=payload`. For single-resource queries supporting `field_type`, pass `request.query.get("field_type", 'simple')` as `raw_field_type`.
+- Check for `None` before each Service call. For `CommonErrc.MISSING_SERVICE`, log the path ID if available, otherwise `payload_keys` for body or list requests. Never log payload values.
 
-- Pass query parameters to the Service without converting or validating them in
-  the Handler. For list queries, use `payload: dict[str, str] = dict(request.query)`
-  and call the Service with `payload=payload`; query values remain strings,
-  including numeric values. JSON object fields are passed through after
-  `read_json_object` parses the request body.
-- The Service normalizes integer strings, validates business fields, and
-  parses and validates query controls such as `field_type`, `orderby`, `page`,
-  and `page_size`, and decides whether invalid optional filters are logged and
-  ignored or raise a business error. Follow the validation contract in
-  `service.md`.
-- Parse path parameters such as `id` in the Handler. For a single-resource
-  query that accepts `field_type`, pass its raw string to the matching Service
-  parameter (for example, `raw_field_type=request.query.get("field_type", "simple")`).
-- Catch path-parameter conversion exceptions at the conversion site with
-  `except Exception as e`, log with `self._logger.error(message)`, and raise
-  the matching common business error with `from e`. Query validation errors
-  raised by the Service propagate to the error middleware.
+### Query Rules (Service)
 
-#### Parameter Naming Consistency with Service
+- For `find_by_id` and `find`, normalize `field_type` to lowercase: `simple` (default) or `full`.
+- List filters are optional. Convert `role_id` from an integer string. Ignore invalid `role_id` and blank or invalid `username` values.
+- List controls: `orderby` takes comma-separated `field:direction` pairs (`asc` or `desc`, e.g. `id:desc,username:asc`), default `id:desc`. `page` and `page_size` are positive integers; page numbering starts at 1 (default), with no size limit by default.
+- Raise `Error` for invalid controls, including `field_type`. Apply defaults only when omitted.
 
-Handler methods' local variable names should **exactly match** Service layer method parameter names, ensuring code traceability and maintainability.
+### Responses
 
-For example:
-- Service method `find_by_id(self, id: int)` uses parameter name `id`
-- Then Handler should also use `id` when extracting from request, not `user_id`
+Use `SuccessResponse` with its default timestamp. Serialize only public fields via `to_dict()`.
 
-```python
-# ✅ Correct: Consistent with Service layer parameter naming (Service's find_by_id takes id)
-async def find_by_id(self, request: web.Request):
-    raw_id = request.match_info["id"]
-    try:
-        id = int(raw_id)
-    except Exception as e:
-        message = f'failed to parse id with raw_id={raw_id}'
-        self._logger.error(message)
-        raise Error(CommonErrc.INVALID_ID.value, message) from e
-    user = await self._user_service.find_by_id(id=id)
+| Operation | HTTP | `data` |
+|---|---|---|
+| `insert` | 201 | `{"id": id}` |
+| `update_by_id`, `delete_by_id` | 200 | `{}` |
+| `find_by_id` | 200 | Object or `null` if absent |
+| `find` | 200 | `{"items": [...], "pagination": {...}}` |
 
-# ❌ Wrong: Variable name inconsistent with Service parameter
-async def find_by_id(self, request: web.Request):
-    raw_user_id = request.match_info["id"]
-    try:
-        user_id = int(raw_user_id)
-    except Exception as e:
-        message = f'failed to parse id with raw_user_id={raw_user_id}'
-        self._logger.error(message)
-        raise Error(CommonErrc.INVALID_ID.value, message) from e
-    user = await self._user_service.find_by_id(id=user_id)  # user_id does not match Service's id parameter
-```
+### `main.py`
 
-#### Service Null Check
-
-Before executing any Service-related operations, you must check if the Service has been initialized. If the Service is not found, log the error and raise a business exception with an error code.
+Inject the Service before registering routes. Omit `init()` when no configuration is needed.
 
 ```python
-if self._user_service is None:
-    message = f'missing user_service with <relevant_params>'
-    self._logger.error(message)
-    raise Error(CommonErrc.MISSING_SERVICE.value, message)
-```
+from app.feature.user import UserHandler
 
-**Notes**:
-- Consistent with the DAO Null Check pattern in the Service layer
-- Log format uses the `missing <component> with <params>` pattern
-- Must use the common error code (e.g., `CommonErrc.MISSING_SERVICE`)
-
-#### Method Ordering
-
-Handler class methods should follow this order:
-
-1. `__init__` and dependency setter methods (`set_*`)
-2. **register_routes**: Route registration method, immediately after the setters
-3. **insert / insert_***: Insert and related methods
-4. **update / update_***: Update and related methods (e.g., update_by_id)
-5. **delete / delete_***: Delete and related methods (e.g., delete_by_id)
-6. **find / find_***: Find and related methods (e.g., find_by_id, find)
-7. Private helper methods, after all public methods
-
-#### Route Registration Ordering
-
-Keep route registration order consistent with the request-operation order: insert → update → delete → find. The `register_routes` method belongs immediately after the dependency setters; it does not go at the end of the class.
-
-#### Response Format Consistency
-
-All Handler methods should return responses using the unified `SuccessResponse` format, with timestamp using the default value:
-
-```python
-# ✅ Correct: No data to return
-        return web.json_response(SuccessResponse().to_dict())
-
-# ✅ Correct: Return data
-        return web.json_response(SuccessResponse(data={"id": id}).to_dict(), status=201)
-
-# ❌ Wrong: Manually generate timestamp (SuccessResponse already has default)
-timestamp = datetime.utcnow().isoformat() + 'Z'
-return web.json_response(
-    SuccessResponse(
-        code='',
-        data=<response_data>,
-        timestamp=timestamp  # Not needed
-    ).to_dict()
-)
-```
-
-| Operation Type | HTTP Status Code | data Content |
-|---------------|-----------------|--------------|
-| insert | 201 | Created resource ID: `{"id": id}` |
-| find_by_id | 200 | Resource object, or `null` when not found |
-| find | 200 | `{"items": [...], "pagination": {...}}` |
-| update_by_id | 200 | Empty dict `{}` |
-| delete_by_id | 200 | Empty dict `{}` |
-
-### Dependency Injection Pattern
-
-Handler uses **Setter Injection** pattern for dependency injection:
-
-1. **Constructor injection for required dependencies**:
-   - `__init__(config)` - Inject configuration dictionary
-
-2. **Setter method injection for optional dependencies**:
-   - `set_user_service(user_service)` - Inject user service
-
-
-3. **Lazy initialization**:
-   - Handler can be created first, dependencies injected later
-   - Provides more flexible object lifecycle management
-
-### Handler Initialization Example
-
-```python
-from app.feature.user.handler import UserHandler
-
-# Initialize in main.py
-user_handler = UserHandler(config=config)
+user_handler = UserHandler()
 user_handler.set_user_service(user_service=user_service)
 user_handler.register_routes(app)
 ```
 
-> **Note**: The `id` type in this template uses `int` as an example. In practice, the `id` type depends on the business requirements and database design (e.g., `int`, `str`, etc.).
-
-### Complete UserHandler Template
-
-> This template works unchanged on both SQLite and DolphinDB, because the Handler only depends on the Service layer, which itself stays DB-agnostic. Add Handler methods that mirror the Service method signatures; see `service.md`.
+### `app/feature/user/handler.py`
 
 ```python
 import logging
-from typing import Any
 
 from aiohttp import web
 
@@ -175,199 +68,94 @@ from app.common import (
 )
 from app.feature.user.service import UserService
 
-class UserHandler:
-    """User Handler"""
 
+class UserHandler:
     _logger = logging.getLogger(__name__)
 
-    def __init__(self, config: dict[str, Any]) -> None:
-        """Initialize
-
-        Args:
-            config: Configuration dictionary
-        """
-        self._config = config
+    def __init__(self) -> None:
         self._user_service: UserService | None = None
 
     def set_user_service(self, user_service: UserService) -> None:
-        """Set user service
-
-        Args:
-            user_service: User service
-        """
         self._user_service = user_service
 
     def register_routes(self, app: web.Application) -> None:
-        """Register routes
-
-        Args:
-            app: aiohttp application
-        """
-        # Order: insert → update → delete → find
-        app.router.add_post("/users", self.insert)
-        app.router.add_put("/users/{id}", self.update_by_id)
-        app.router.add_delete("/users/{id}", self.delete_by_id)
-        app.router.add_get("/users/{id}", self.find_by_id)
-        app.router.add_get("/users", self.find)
-        self._logger.info(f'user routes registered')
+        app.router.add_post('/users', self.insert)
+        app.router.add_put('/users/{id}', self.update_by_id)
+        app.router.add_delete('/users/{id}', self.delete_by_id)
+        app.router.add_get('/users/{id}', self.find_by_id)
+        app.router.add_get('/users', self.find)
+        self._logger.info('user routes registered')
 
     async def insert(self, request: web.Request) -> web.Response:
-        """Insert user (POST /users)
-
-        Args:
-            request: HTTP request
-
-        Returns:
-            HTTP response
-        """
         payload = await read_json_object(request=request)
-
         if self._user_service is None:
-            message = f'missing user_service with payload={payload}'
+            message = f'missing user_service with payload_keys={list(payload)}'
             self._logger.error(message)
             raise Error(CommonErrc.MISSING_SERVICE.value, message)
-
-        # Call service layer
         id = await self._user_service.insert(payload=payload)
-
-        # Return success response
         return web.json_response(SuccessResponse(data={"id": id}).to_dict(), status=201)
 
     async def update_by_id(self, request: web.Request) -> web.Response:
-        """Update user by ID (PUT /users/{id})
-
-        Args:
-            request: HTTP request
-
-        Returns:
-            HTTP response
-        """
-        # Parse path parameter
         raw_id = request.match_info["id"]
         try:
             id = int(raw_id)
         except Exception as e:
-            message = f'failed to parse id with raw_id={raw_id}'
+            message = f'failed to parse id for not an integer with raw_id={raw_id}'
             self._logger.error(message)
             raise Error(CommonErrc.INVALID_ID.value, message) from e
 
         payload = await read_json_object(request=request)
-
         if self._user_service is None:
-            message = f'missing user_service with id={id}, payload={payload}'
+            message = f'missing user_service with id={id}'
             self._logger.error(message)
             raise Error(CommonErrc.MISSING_SERVICE.value, message)
-
         await self._user_service.update_by_id(id=id, payload=payload)
-
-        # Return success response
         return web.json_response(SuccessResponse().to_dict())
 
     async def delete_by_id(self, request: web.Request) -> web.Response:
-        """Delete user by ID (DELETE /users/{id})
-
-        Args:
-            request: HTTP request
-
-        Returns:
-            HTTP response
-        """
-        # Parse path parameter
         raw_id = request.match_info["id"]
         try:
             id = int(raw_id)
         except Exception as e:
-            message = f'failed to parse id with raw_id={raw_id}'
+            message = f'failed to parse id for not an integer with raw_id={raw_id}'
             self._logger.error(message)
             raise Error(CommonErrc.INVALID_ID.value, message) from e
 
-        # Service null check
         if self._user_service is None:
             message = f'missing user_service with id={id}'
             self._logger.error(message)
             raise Error(CommonErrc.MISSING_SERVICE.value, message)
-
-        # Call service layer
         await self._user_service.delete_by_id(id=id)
-
-        # Return success response
         return web.json_response(SuccessResponse().to_dict())
 
     async def find_by_id(self, request: web.Request) -> web.Response:
-        """Find user by ID (GET /users/{id})
-
-        Query Params:
-            field_type: simple (default) or full (lowercase)
-
-        Args:
-            request: HTTP request
-
-        Returns:
-            HTTP response
-        """
-        # Parse path parameter
         raw_id = request.match_info["id"]
         try:
             id = int(raw_id)
         except Exception as e:
-            message = f'failed to parse id with raw_id={raw_id}'
+            message = f'failed to parse id for not an integer with raw_id={raw_id}'
             self._logger.error(message)
             raise Error(CommonErrc.INVALID_ID.value, message) from e
 
-        # Service null check
         if self._user_service is None:
             message = f'missing user_service with id={id}'
             self._logger.error(message)
             raise Error(CommonErrc.MISSING_SERVICE.value, message)
-
-        # Call service layer
-        raw_field_type = request.query.get("field_type", "simple")
-        user_field = await self._user_service.find_by_id(
-            id=id,
-            raw_field_type=raw_field_type,
-        )
-
-        # Return success response
-        return web.json_response(
-            SuccessResponse(data=user_field).to_dict()
-        )
+        raw_field_type = request.query.get("field_type", 'simple')
+        user_field = await self._user_service.find_by_id(id=id, raw_field_type=raw_field_type)
+        data = user_field.to_dict() if user_field is not None else None
+        return web.json_response(SuccessResponse(data=data).to_dict())
 
     async def find(self, request: web.Request) -> web.Response:
-        """Find user list (GET /users)
-
-        Query Params:
-            field_type: simple (default) or full (lowercase)
-            role_id: Integer string passed to the Service for conversion
-                (optional; invalid values are logged and ignored)
-            username: Filter by username (optional;
-                blank or invalid values are logged and ignored by the Service)
-            orderby: Order spec, comma-separated field:direction pairs;
-                direction must be 'asc' or 'desc' (e.g., id:desc,username:asc).
-                Defaults to id:desc when omitted.
-            page: Page number (starting from 1, default 1)
-            page_size: Number of items per page (default unlimited)
-
-        Args:
-            request: HTTP request
-
-        Returns:
-            HTTP response
-        """
-        # Pass raw query strings; the Service validates filters and query controls
         payload: dict[str, str] = dict(request.query)
-
-        # Service null check
         if self._user_service is None:
-            message = f'missing user_service with payload={payload}'
+            message = f'missing user_service with payload_keys={list(payload)}'
             self._logger.error(message)
             raise Error(CommonErrc.MISSING_SERVICE.value, message)
-
-        # Call service layer
-        items, pagination = await self._user_service.find(payload=payload)
-
-        # Return success response
-        return web.json_response(
-            SuccessResponse(data={"items": items, "pagination": pagination}).to_dict()
-        )
-
+        user_field_list, pagination = await self._user_service.find(payload=payload)
+        data = {
+            "items": [user_field.to_dict() for user_field in user_field_list],
+            "pagination": pagination.to_dict(),
+        }
+        return web.json_response(SuccessResponse(data=data).to_dict())
 ```
